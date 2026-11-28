@@ -114,6 +114,8 @@ internal object ChatMedia {
     /** 384 KB of file = exactly 512 KB of base64 (a multiple of 3 bytes, so every piece can be decoded alone). */
     const val CHUNK_RAW = 393216
     const val MAX_VIDEO = 8 * 1024 * 1024
+    /** A voice message of 5 minutes is about 1.2 MB (AAC, 32 kbps); this is only a safety limit. */
+    const val MAX_VOICE = 3 * 1024 * 1024
     private const val MAX_IMAGE_SIDE = 1280
     private const val THUMB_SIDE = 240
 
@@ -247,6 +249,92 @@ internal object ChatMedia {
         onProgress(1f)
         // one push notification for the whole album (its text is "N files")
         com.duties.Push.notifyServer(channelId, mids[0], channelName)
+        return Result.OK
+    }
+
+    /**
+     * A voice message: the recorded .m4a goes up in pieces under chatMedia/{channelId}/{mid} (like a video), then the message
+     * is written with kind = "audio", the length (dur) and the shape of the sound (wave, one digit per bar).
+     */
+    suspend fun sendVoice(
+        ctx: Context,
+        channelId: String,
+        channelName: String,
+        uid: String,
+        senderName: String,
+        file: File,
+        durMs: Long,
+        wave: String,
+        reply: ReplyRef? = null,
+        onProgress: (Float) -> Unit
+    ): Result = try {
+        sendVoiceInner(ctx, channelId, channelName, uid, senderName, file, durMs, wave, reply, onProgress)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        Result.FAILED
+    }
+
+    private suspend fun sendVoiceInner(
+        ctx: Context,
+        channelId: String,
+        channelName: String,
+        uid: String,
+        senderName: String,
+        file: File,
+        durMs: Long,
+        wave: String,
+        reply: ReplyRef?,
+        onProgress: (Float) -> Unit
+    ): Result {
+        val total = file.length()
+        if (total <= 0L) return Result.FAILED
+        if (total > MAX_VOICE) return Result.TOO_BIG
+        val msgRef = db().getReference("chats").child(channelId).child("messages").push()
+        val mid = msgRef.key ?: return Result.FAILED
+        val mediaRef = db().getReference("chatMedia").child(channelId).child(mid)
+        val chunks = ((total + CHUNK_RAW - 1) / CHUNK_RAW).toInt()
+        onProgress(0.03f)
+        file.inputStream().use { ins ->
+            val buf = ByteArray(CHUNK_RAW)
+            for (i in 0 until chunks) {
+                var n = 0
+                while (n < CHUNK_RAW) {
+                    val r = ins.read(buf, n, CHUNK_RAW - n)
+                    if (r < 0) break
+                    n += r
+                }
+                if (n == 0) return Result.FAILED
+                val s = Base64.encodeToString(buf, 0, n, Base64.NO_WRAP)
+                val ok = withTimeoutOrNull(60_000) {
+                    mediaRef.child(i.toString()).setValue(s).await()
+                    true
+                } ?: false
+                if (!ok) return Result.FAILED
+                onProgress(0.05f + 0.9f * (i + 1f) / chunks)
+            }
+        }
+        // my own copy: it plays at once and is never downloaded again
+        runCatching { file.copyTo(mediaFile(ctx, mid, "m4a"), overwrite = true) }
+        val map = hashMapOf<String, Any?>(
+            "kind" to "audio",
+            "chunks" to chunks,
+            "size" to total,
+            "dur" to durMs,
+            "wave" to wave.take(64),
+            "uid" to uid,
+            "name" to senderName,
+            "text" to ctx.getString(R.string.chat_media_voice),
+            "createdAt" to ServerValue.TIMESTAMP
+        )
+        if (reply != null) for ((k, v) in reply.fields()) map[k] = v
+        val ok = withTimeoutOrNull(30_000) {
+            msgRef.setValue(map).await()
+            true
+        } ?: false
+        if (!ok) return Result.FAILED
+        onProgress(1f)
+        com.duties.Push.notifyServer(channelId, mid, channelName)
         return Result.OK
     }
 
@@ -432,7 +520,14 @@ internal object ChatMedia {
 
     /** The saved file of [m] if it is already on this phone (no network). */
     fun localFile(ctx: Context, m: ChatMessage): File? =
-        mediaFile(ctx, m.id, if (m.kind == "video") "mp4" else "jpg").takeIf { it.exists() && it.length() > 0 }
+        mediaFile(ctx, m.id, extOf(m.kind)).takeIf { it.exists() && it.length() > 0 }
+
+    /** The extension of the saved file: video = mp4, voice message = m4a, picture = jpg. */
+    private fun extOf(kind: String?): String = when (kind) {
+        "video" -> "mp4"
+        "audio" -> "m4a"
+        else -> "jpg"
+    }
 
     /** Saves a video that is in the app's folder into the phone's gallery (Movies/Duties). */
     suspend fun saveVideoToGallery(ctx: Context, file: File, name: String): Boolean = withContext(Dispatchers.IO) {
@@ -475,7 +570,7 @@ internal object ChatMedia {
     suspend fun fetchFile(ctx: Context, channelId: String, m: ChatMessage, onProgress: (Float) -> Unit = {}): File? =
         withContext(Dispatchers.IO) {
             localFile(ctx, m)?.let { return@withContext it }
-            val f = mediaFile(ctx, m.id, if (m.kind == "video") "mp4" else "jpg")
+            val f = mediaFile(ctx, m.id, extOf(m.kind))
             if (m.chunks <= 0) return@withContext null
             val tmp = File(f.parentFile, f.name + ".tmp")
             var ok = false

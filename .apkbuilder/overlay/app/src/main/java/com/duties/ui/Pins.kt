@@ -65,6 +65,7 @@ private val PIN_ACCENT_FALLBACK = Color(0xFFFF9A2E)
 internal fun messageSnippet(ctx: Context, m: ChatMessage): String = when (m.kind) {
     "image" -> ctx.getString(R.string.chat_media_image)
     "video" -> ctx.getString(R.string.chat_media_video)
+    "audio" -> ctx.getString(R.string.chat_media_voice)
     else -> m.text.replace('\n', ' ').trim().take(100)
 }
 

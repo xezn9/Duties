@@ -200,6 +200,11 @@
     <string name="chat_error">ما گدرت أفتح المحادثة هسه، تأكد من الانترنت وجرّب مرة ثانية</string>
     <string name="chat_media_image">📷 صورة</string>
     <string name="chat_media_video">🎬 فيديو</string>
+    <string name="chat_media_voice">🎤 رسالة صوتية</string>
+    <string name="voice_need_permission">لازم تسمح بصلاحية المايك حتى تسجّل رسالة صوتية</string>
+    <string name="voice_record_failed">ما گدرت أبدي التسجيل، المايك مشغول أو غير متاح</string>
+    <string name="voice_too_short">التسجيل قصير جداً</string>
+    <string name="voice_send_failed">ما انرسلت الرسالة الصوتية، تأكد من الانترنت وحاول مرة ثانية</string>
     <string name="chat_media_album">🖼 %1$d ملفات</string>
     <string name="picker_title">اختر الصور والفيديوهات</string>
     <string name="picker_selected">%1$d محدد</string>

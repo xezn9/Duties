@@ -36,6 +36,7 @@
     //                      is the owner's / another supervisor's. ("Delete for me" is only saved on the phone, not here.)
     //   pins/{messageId} = true : a message pinned for everybody (owner / supervisors write, members read).
     //   messages also may carry replyId / replyName / replyText when they answer another message.
+    //   a voice message is a message with kind = 'audio' (+ chunks, size, dur, wave); its sound is in chatMedia like a video.
     // The owner can delete the whole chat (when the channel is deleted).
 
     ".read": false,
@@ -248,7 +249,7 @@
             },
             // picture / video (the file itself is in chatMedia/{cid}/{mid}): kind, size of the picture, a small preview, the number of pieces
             "kind": {
-              ".validate": "newData.isString() && (newData.val() === 'image' || newData.val() === 'video')"
+              ".validate": "newData.isString() && (newData.val() === 'image' || newData.val() === 'video' || newData.val() === 'audio')"
             },
             "w": {
               ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000"
@@ -267,6 +268,10 @@
             },
             "dur": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            // voice message (kind 'audio'): the shape of the sound, one digit 0-9 per bar (40 bars)
+            "wave": {
+              ".validate": "newData.isString() && newData.val().length <= 64"
             },
             // album: the files sent together share "group" (an id), "gi" = their place, "gn" = how many files
             "group": {

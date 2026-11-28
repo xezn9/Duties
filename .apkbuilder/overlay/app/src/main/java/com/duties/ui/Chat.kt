@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   chats/{channelId}/adminPerms/{uid}    = { ban, kick, edit }  (what each supervisor may do, set by the owner)
  *   chats/{channelId}/banned/{uid}        = true   (banned: nobody can add him to "members" until the ban is lifted)
  *   chats/{channelId}/messages/{pushId}   = { uid, name, text, createdAt }  (+ kind, w, h, thumb, chunks, size, dur for a picture / video;
+ *                                           a voice message is kind = "audio" with chunks, size, dur and wave, see VoiceMessage.kt;
  *                                           + group, gi, gn when it is one of the files of an ALBUM sent together)
  *   chatMedia/{channelId}/{pushId}/{0..n} = the pieces of the picture / video file (base64), see ChatMedia.kt
  *   chats/{channelId}/requests/{uid}      = { name, username, createdAt }  (a request to join a PRIVATE channel, see JoinRequests.kt:
@@ -51,6 +52,8 @@ class ChatMessage(
     val chunks: Int = 0,                // pieces of the file in chatMedia/{channel}/{message}
     val size: Long = 0,
     val durMs: Long = 0,
+    // voice message (kind = "audio"): the shape of the sound, one digit 0-9 per bar (see VoiceMessage.kt)
+    val wave: String? = null,
     // album: pictures / videos sent together share one [group]; [gi] = place inside it, [gn] = how many (see ChatMedia.sendAlbum)
     val group: String? = null,
     val gi: Int = 0,
@@ -524,6 +527,29 @@ class ChatState(
         }
     }
 
+    /**
+     * Sends a voice message that was recorded and previewed ([file] = the .m4a, [wave] = its shape, see VoiceMessage.kt).
+     * It keeps uploading even if the chat is closed. The file is deleted after a successful send; if the sending fails the
+     * file stays, so the caller can give the recording back to the person ([onFailed] runs on the main thread).
+     */
+    fun sendVoice(file: java.io.File, durMs: Long, wave: String, reply: ReplyRef? = null, onFailed: () -> Unit) {
+        if (uploading != null) {
+            onFailed()
+            return
+        }
+        uploading = 0f
+        val app = context.applicationContext
+        val name = senderName().trim().take(24).ifBlank { "?" }
+        ChatMedia.scope.launch {
+            val r = ChatMedia.sendVoice(app, channelId, channelName, uid, name, file, durMs, wave, reply) { uploading = it }
+            if (r == ChatMedia.Result.OK) runCatching { file.delete() }
+            withContext(Dispatchers.Main) {
+                uploading = null
+                if (r != ChatMedia.Result.OK) onFailed()
+            }
+        }
+    }
+
     private fun toMessage(s: DataSnapshot): ChatMessage? {
         val id = s.key ?: return null
         val sender = s.child("uid").value as? String ?: return null
@@ -534,13 +560,14 @@ class ChatState(
             name = s.child("name").value as? String ?: "",
             text = text,
             createdAtMs = (s.child("createdAt").value as? Number)?.toLong() ?: System.currentTimeMillis(),
-            kind = (s.child("kind").value as? String)?.takeIf { it == "image" || it == "video" },
+            kind = (s.child("kind").value as? String)?.takeIf { it == "image" || it == "video" || it == "audio" },
             w = (s.child("w").value as? Number)?.toInt() ?: 0,
             h = (s.child("h").value as? Number)?.toInt() ?: 0,
             thumb = s.child("thumb").value as? String,
             chunks = (s.child("chunks").value as? Number)?.toInt() ?: 0,
             size = (s.child("size").value as? Number)?.toLong() ?: 0L,
             durMs = (s.child("dur").value as? Number)?.toLong() ?: 0L,
+            wave = (s.child("wave").value as? String)?.takeIf { it.isNotBlank() },
             group = (s.child("group").value as? String)?.takeIf { it.isNotBlank() },
             gi = (s.child("gi").value as? Number)?.toInt() ?: 0,
             gn = (s.child("gn").value as? Number)?.toInt() ?: 1,

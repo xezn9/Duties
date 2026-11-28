@@ -1,6 +1,9 @@
 package com.duties.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -424,6 +427,33 @@ private fun ChatContent(
         }
     }
 
+    // voice messages (VoiceMessage.kt): mic button -> recording -> preview (play / cancel) -> send button
+    val voice = remember { VoiceRecorder(context.applicationContext) }
+    DisposableEffect(voice) {
+        onDispose {
+            voice.cancel()
+            VoicePlayer.stop()
+        }
+    }
+    val micDeniedText = stringResource(R.string.voice_need_permission)
+    val voiceFailText = stringResource(R.string.voice_record_failed)
+    val voiceShortText = stringResource(R.string.voice_too_short)
+    val voiceSendFailText = stringResource(R.string.voice_send_failed)
+    val startRecording: () -> Unit = {
+        keyboardController?.hide()
+        if (!voice.start()) Toast.makeText(context, voiceFailText, Toast.LENGTH_SHORT).show()
+    }
+    val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else Toast.makeText(context, micDeniedText, Toast.LENGTH_LONG).show()
+    }
+    val onMic: () -> Unit = {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+        else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    val onStopVoice: () -> Unit = {
+        if (!voice.stop()) Toast.makeText(context, voiceShortText, Toast.LENGTH_SHORT).show()
+    }
+
     // pinned messages (for everybody + the ones pinned for me), newest first
     var pickerOpen by remember { mutableStateOf(false) }
     val pinnedMsgs = remember(msgs, chat.pins, chat.localPins) {
@@ -546,6 +576,7 @@ private fun ChatContent(
                         onHeight = { heights[m.id] = it },
                         onAvatarClick = onAvatarClick,
                         onOpenMedia = openMedia,
+                        channelId = channel.id,
                         onLongPress = { r ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             menuTarget = MessageTarget(
@@ -661,7 +692,10 @@ private fun ChatContent(
         }
 
         // ---------------- bottom: writing bar (opens the keyboard) + send
-        val canSend = draft.isNotBlank()
+        // a recorded voice message that waits in the preview can be sent too (not while a picture / video is uploading)
+        val voiceDraft = voice.draft
+        val voiceReady = voiceDraft != null && !voice.recording && chat.uploading == null
+        val canSend = draft.isNotBlank() || voiceReady
         val sendFill by animateColorAsState(
             if (canSend) AppAccent.deep(Color(0xFFDB7608)).copy(alpha = 0.92f) else glassFill,
             tween(200), label = "sendFill"
@@ -724,6 +758,11 @@ private fun ChatContent(
                     replyTo?.let { r ->
                         ReplyStrip(r.name, r.text, sub, fg) { replyTo = null }
                     }
+                    if (voice.recording) {
+                        VoiceRecordingRow(voice, fg, onCancel = { voice.cancel() }, onStop = onStopVoice)
+                    } else if (voiceDraft != null) {
+                        VoicePreviewRow(voiceDraft, fg, sub, onCancel = { voice.cancel() })
+                    } else
                     // right-to-left: the text starts at the right, the clip button (picture / video) is at the left end
                     Row(
                         Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp),
@@ -753,6 +792,16 @@ private fun ChatContent(
                         )
                         val up = chat.uploading
                         val accent = AppAccent.pick(Color(0xFFFF9A2E))
+                        // the mic: only while nothing is typed (and no picture / video is going up)
+                        if (draft.isBlank() && up == null) {
+                            Box(
+                                Modifier
+                                    .padding(bottom = 4.dp)
+                                    .size(40.dp)
+                                    .pointerInput(Unit) { detectTapGestures(onTap = { onMic() }) },
+                                contentAlignment = Alignment.Center
+                            ) { GlyphIcon(R.drawable.ic_mic, sub, 24.dp) }
+                        }
                         Box(
                             Modifier
                                 .padding(bottom = 4.dp)
@@ -789,7 +838,20 @@ private fun ChatContent(
                     container = sendFill,
                     modifier = Modifier.size(BAR_BUTTON),
                     onClick = {
-                        if (canSend) {
+                        if (voiceReady) {
+                            val d = voice.takeDraft()
+                            if (d != null) {
+                                VoicePlayer.stop()
+                                val answered = replyTo
+                                chat.sendVoice(d.file, d.durMs, d.wave, answered) {
+                                    // the sending failed: the recording comes back to the preview, nothing is lost
+                                    voice.restore(d)
+                                    replyTo = answered
+                                    Toast.makeText(context, voiceSendFailText, Toast.LENGTH_LONG).show()
+                                }
+                                replyTo = null
+                            }
+                        } else if (canSend) {
                             val sent = chat.send(draft, replyTo) {
                                 Toast.makeText(context, failText, Toast.LENGTH_SHORT).show()
                             }
@@ -918,6 +980,8 @@ private fun MessageBubble(
     fg: Color,
     time: String,
     modifier: Modifier = Modifier,
+    /** the channel of the chat (a voice message downloads its sound from there the first time it is played) */
+    channelId: String = "",
     /** true = the message was deleted: it turns into vapor, the row folds up, then [onVanished] runs (the real delete). */
     vanish: Boolean = false,
     onVanished: () -> Unit = {},
@@ -1050,7 +1114,8 @@ private fun MessageBubble(
                         )
                     )
                 }
-                val isMedia = m.kind != null
+                val isAudio = m.kind == "audio"
+                val isMedia = m.kind != null && !isAudio
                 Box(
                     Modifier
                         .pointerInput(canReply) {
@@ -1136,6 +1201,8 @@ private fun MessageBubble(
                         AlbumThumbs(album, onLongPress = { longPressNow() }) { onOpenMedia(it) }
                     } else if (isMedia) {
                         MediaThumb(m, onLongPress = { longPressNow() }) { onOpenMedia(m) }
+                    } else if (isAudio) {
+                        VoiceBubble(m, channelId, onLongPress = { longPressNow() })
                     } else {
                         BasicText(
                             m.text,
