@@ -204,6 +204,8 @@
     <string name="voice_need_permission">لازم تسمح بصلاحية المايك حتى تسجّل رسالة صوتية</string>
     <string name="voice_record_failed">ما گدرت أبدي التسجيل، المايك مشغول أو غير متاح</string>
     <string name="voice_too_short">التسجيل قصير جداً</string>
+    <string name="voice_hold_hint">اضغط مطولاً على المايك حتى تسجّل، وارفع إيدك حتى ترسل</string>
+    <string name="voice_slide_cancel">اسحب للإلغاء</string>
     <string name="voice_send_failed">ما انرسلت الرسالة الصوتية، تأكد من الانترنت وحاول مرة ثانية</string>
     <string name="chat_media_album">🖼 %1$d ملفات</string>
     <string name="picker_title">اختر الصور والفيديوهات</string>

@@ -439,17 +439,46 @@ private fun ChatContent(
     val voiceFailText = stringResource(R.string.voice_record_failed)
     val voiceShortText = stringResource(R.string.voice_too_short)
     val voiceSendFailText = stringResource(R.string.voice_send_failed)
-    val startRecording: () -> Unit = {
-        keyboardController?.hide()
-        if (!voice.start()) Toast.makeText(context, voiceFailText, Toast.LENGTH_SHORT).show()
-    }
+    val voiceHoldHintText = stringResource(R.string.voice_hold_hint)
+    // the permission dialog takes the finger away, so after "allow" the person holds the mic again
     val micLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startRecording() else Toast.makeText(context, micDeniedText, Toast.LENGTH_LONG).show()
+        if (granted) Toast.makeText(context, voiceHoldHintText, Toast.LENGTH_SHORT).show()
+        else Toast.makeText(context, micDeniedText, Toast.LENGTH_LONG).show()
     }
-    val onMic: () -> Unit = {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
-        else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    // the finger stayed on the mic: false = nothing started (no permission yet, or the microphone is busy)
+    val onMicHoldStart: () -> Boolean = {
+        if (voice.recording) {
+            false
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            keyboardController?.hide()
+            val started = voice.beginHold()
+            if (!started) Toast.makeText(context, voiceFailText, Toast.LENGTH_SHORT).show()
+            started
+        } else {
+            micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            false
+        }
     }
+    // a voice message leaves: the sending runs in the background, if it fails the recording comes back to the preview
+    val sendVoiceDraft: (VoiceDraft) -> Unit = { d ->
+        VoicePlayer.stop()
+        val answered = replyTo
+        chat.sendVoice(d.file, d.durMs, d.wave, answered) {
+            voice.restore(d)
+            replyTo = answered
+            Toast.makeText(context, voiceSendFailText, Toast.LENGTH_LONG).show()
+        }
+        replyTo = null
+    }
+    // the finger left the mic (and did not slide to cancel / lock): stop and send at once
+    val onMicRelease: () -> Unit = {
+        if (voice.holding) {
+            if (voice.stop()) voice.takeDraft()?.let(sendVoiceDraft)
+            else Toast.makeText(context, voiceShortText, Toast.LENGTH_SHORT).show()
+        }
+    }
+    // where the mic button is on the screen (the recording animation grows out of that point)
+    val micCenter = remember { mutableStateOf(Offset.Zero) }
     val onStopVoice: () -> Unit = {
         if (!voice.stop()) Toast.makeText(context, voiceShortText, Toast.LENGTH_SHORT).show()
     }
@@ -758,14 +787,16 @@ private fun ChatContent(
                     replyTo?.let { r ->
                         ReplyStrip(r.name, r.text, sub, fg) { replyTo = null }
                     }
-                    if (voice.recording) {
-                        VoiceRecordingRow(voice, fg, onCancel = { voice.cancel() }, onStop = onStopVoice)
-                    } else if (voiceDraft != null) {
+                    if (voiceDraft != null && !voice.recording) {
                         VoicePreviewRow(voiceDraft, fg, sub, onCancel = { voice.cancel() })
-                    } else
-                    // right-to-left: the text starts at the right, the clip button (picture / video) is at the left end
+                    } else Box {
+                    // right-to-left: the text starts at the right, the clip button (picture / video) is at the left end.
+                    // While recording this row is only hidden, NOT removed: the finger that holds the mic belongs to it.
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 4.dp)
+                            .graphicsLayer { alpha = if (voice.recording) 0f else 1f },
                         verticalAlignment = Alignment.Bottom
                     ) {
                         BasicTextField(
@@ -793,14 +824,17 @@ private fun ChatContent(
                         val up = chat.uploading
                         val accent = AppAccent.pick(Color(0xFFFF9A2E))
                         // the mic: only while nothing is typed (and no picture / video is going up)
+                        // hold = record (release sends, slide = cancel / lock), see VoiceMessage.kt
                         if (draft.isBlank() && up == null) {
-                            Box(
-                                Modifier
-                                    .padding(bottom = 4.dp)
-                                    .size(40.dp)
-                                    .pointerInput(Unit) { detectTapGestures(onTap = { onMic() }) },
-                                contentAlignment = Alignment.Center
-                            ) { GlyphIcon(R.drawable.ic_mic, sub, 24.dp) }
+                            VoiceMicButton(
+                                voice = voice,
+                                tint = sub,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                                onCenter = { micCenter.value = it },
+                                onHint = { Toast.makeText(context, voiceHoldHintText, Toast.LENGTH_SHORT).show() },
+                                onStart = onMicHoldStart,
+                                onRelease = onMicRelease
+                            )
                         }
                         Box(
                             Modifier
@@ -831,6 +865,12 @@ private fun ChatContent(
                             }
                         }
                     }
+                    // recording: the finger is down (red dot, time, "slide to cancel") or it was locked (trash, time, live shape, stop)
+                    if (voice.recording) {
+                        if (voice.locked) VoiceRecordingRow(voice, fg, onCancel = { voice.cancel() }, onStop = onStopVoice)
+                        else VoiceHoldRow(voice, fg, sub)
+                    }
+                    }
                     }
                 }
                 GlassSurface(
@@ -839,18 +879,7 @@ private fun ChatContent(
                     modifier = Modifier.size(BAR_BUTTON),
                     onClick = {
                         if (voiceReady) {
-                            val d = voice.takeDraft()
-                            if (d != null) {
-                                VoicePlayer.stop()
-                                val answered = replyTo
-                                chat.sendVoice(d.file, d.durMs, d.wave, answered) {
-                                    // the sending failed: the recording comes back to the preview, nothing is lost
-                                    voice.restore(d)
-                                    replyTo = answered
-                                    Toast.makeText(context, voiceSendFailText, Toast.LENGTH_LONG).show()
-                                }
-                                replyTo = null
-                            }
+                            voice.takeDraft()?.let(sendVoiceDraft)
                         } else if (canSend) {
                             val sent = chat.send(draft, replyTo) {
                                 Toast.makeText(context, failText, Toast.LENGTH_SHORT).show()
@@ -872,6 +901,9 @@ private fun ChatContent(
                 }
             }
         }
+
+        // ---------------- recording animation (the bubble grows out of the mic button, over the whole chat)
+        VoiceHoldOverlay(voice, micCenter = { micCenter.value }, fg = fg, dark = dark)
 
         // ---------------- long press menu + "delete for everyone?"
         MessageActionOverlay(
