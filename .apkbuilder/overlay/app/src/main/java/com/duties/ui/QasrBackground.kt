@@ -41,7 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.lang.ref.SoftReference
 import kotlin.math.abs
@@ -150,6 +150,13 @@ class QasrState {
     internal var posY by mutableFloatStateOf(470f)
     internal var par by mutableFloatStateOf(0f)
 
+    /** 0..1: how much of the scene is shown. The Create page sets it: only the empty (free) page shows the scene. */
+    internal var visibility by mutableFloatStateOf(0f)
+
+    /** true while the smoothed light / parallax have not reached the finger yet */
+    internal fun unsettled(): Boolean =
+        abs(targetX - posX) > 0.02f || abs(targetY - posY) > 0.02f || abs(posX - 720f - par) > 0.02f
+
     /** [xDp], [yDp]: the finger in this view. Like onMove of the page: target = (client - frame offset) / u. */
     internal fun touch(xDp: Float, yDp: Float) {
         if (viewW <= 0f || viewH <= 0f) return
@@ -176,19 +183,23 @@ fun QasrBackground(state: QasrState, modifier: Modifier = Modifier.fillMaxSize()
     val ctx = LocalContext.current
     val density = LocalDensity.current.density
     var images by remember { mutableStateOf<QasrImages?>(null) }
-    val fade = remember { Animatable(0f) }
+    val loaded = remember { Animatable(0f) }
 
-    // load the pictures off the main thread, then fade in (0.7 s ease-out, like html.ready .frame)
+    // the pictures are decoded (off the main thread) only when the scene is going to be shown for the first time
     LaunchedEffect(Unit) {
+        snapshotFlow { state.visibility }.first { it > 0.001f }
         images = withContext(Dispatchers.IO) { QasrImages.load(ctx.applicationContext) }
-        fade.animateTo(1f, tween(700, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)))
+        loaded.animateTo(1f, tween(400, easing = CubicBezierEasing(0f, 0f, 0.58f, 1f)))
     }
 
-    // the smoothing of the page (tick()): runs only while something still moves, then it sleeps
+    // The smoothing of the page (tick()): ONE loop that sleeps while nothing moves and runs while the light still has
+    // to reach the finger. (Before, it was restarted on every move of the finger, so it never got to update while the
+    // finger was moving and the light only jumped after the finger stopped.)
     LaunchedEffect(state) {
-        snapshotFlow { state.targetX to state.targetY }.collectLatest {
+        while (true) {
+            snapshotFlow { state.unsettled() }.first { it }
             var last = withFrameNanos { it }
-            while (true) {
+            while (state.unsettled()) {
                 val now = withFrameNanos { it }
                 val dt = min(0.05f, (now - last) / 1e9f)
                 last = now
@@ -197,9 +208,6 @@ fun QasrBackground(state: QasrState, modifier: Modifier = Modifier.fillMaxSize()
                 state.posX += (state.targetX - state.posX) * k
                 state.posY += (state.targetY - state.posY) * k
                 state.par += (state.posX - 720f - state.par) * kp
-                if (abs(state.targetX - state.posX) < 0.02f && abs(state.targetY - state.posY) < 0.02f &&
-                    abs(state.posX - 720f - state.par) < 0.02f
-                ) break
             }
         }
     }
@@ -208,11 +216,17 @@ fun QasrBackground(state: QasrState, modifier: Modifier = Modifier.fillMaxSize()
     val darkArcade = remember { cssFilter(ARCADE.brightness, ARCADE.saturate) }
     val darkStatue = remember { cssFilter(STATUE.brightness, STATUE.saturate) }
 
-    Box(modifier.background(Color(0xFF0D0B14)).onSizeChanged {
-        state.viewW = it.width / density
-        state.viewH = it.height / density
-    }) {
-        Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }) {
+    Box(
+        modifier
+            // the whole scene (also its base color) fades with the visibility the Create page gives
+            .graphicsLayer { alpha = state.visibility * loaded.value }
+            .background(Color(0xFF0D0B14))
+            .onSizeChanged {
+                state.viewW = it.width / density
+                state.viewH = it.height / density
+            }
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
             val img = images ?: return@Canvas
             val l = layoutOf(size.width / density, size.height / density)
             val par = state.par
