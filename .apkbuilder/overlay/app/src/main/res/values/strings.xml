@@ -206,6 +206,7 @@
     <string name="picker_all">الكل</string>
     <string name="picker_photos">الصور</string>
     <string name="picker_videos">الفيديوهات</string>
+    <string name="picker_select">تحديد</string>
     <string name="picker_send">إرسال (%1$d)</string>
     <string name="picker_max">تگدر تحدد لحد %1$d ملفات بالمرة الوحدة</string>
     <string name="picker_loading">جاري التحميل…</string>

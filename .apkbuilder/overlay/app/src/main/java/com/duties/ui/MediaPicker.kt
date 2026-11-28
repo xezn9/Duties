@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +17,7 @@ import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
 import android.widget.Toast
+import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,6 +35,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,7 +67,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,13 +77,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -85,7 +94,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -102,6 +113,7 @@ import kotlinx.coroutines.withContext
  *
  * It reads the pictures and videos of the phone itself (MediaStore), shows them as a grid with folder / type filters,
  * and lets the person select several of them (numbered in the order they were tapped, up to ChatMedia.MAX_ALBUM).
+ * A long press on a file opens a full screen preview (zoomable picture / playing video) with a select button.
  * "Send" gives the picked files to ChatState.sendAlbum, which sends them together as ONE album bubble.
  *
  * Without the permission the screen asks for it; if it is refused there are buttons for the app settings and for the
@@ -354,6 +366,7 @@ private fun PickerContent(
         }
     }
 
+    var preview by remember { mutableStateOf<PickerItem?>(null) }
     var topPx by remember { mutableIntStateOf(0) }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
@@ -403,7 +416,8 @@ private fun PickerContent(
                             number = selected.indexOf(item) + 1,
                             tooBig = item.video && item.size > ChatMedia.MAX_VIDEO,
                             accent = accent,
-                            onClick = { toggle(item) }
+                            onClick = { toggle(item) },
+                            onLongClick = { preview = item }
                         )
                     }
                 }
@@ -491,6 +505,17 @@ private fun PickerContent(
                 }
             }
         }
+
+        // ---------------- long press: full screen preview
+        preview?.let { pv ->
+            PickerPreview(
+                item = pv,
+                number = selected.indexOf(pv) + 1,
+                accent = accent,
+                onToggle = { toggle(pv) },
+                onClose = { preview = null }
+            )
+        }
     }
 }
 
@@ -511,8 +536,18 @@ private fun PickerChip(label: String, on: Boolean, dark: Boolean, accent: Color,
 
 /** One square of the grid: the preview, a number badge when selected, play + length on a video. */
 @Composable
-private fun PickerCell(item: PickerItem, number: Int, tooBig: Boolean, accent: Color, onClick: () -> Unit) {
+private fun PickerCell(
+    item: PickerItem,
+    number: Int,
+    tooBig: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val click by rememberUpdatedState(onClick)
+    val longClick by rememberUpdatedState(onLongClick)
     var bmp by remember(item.uri) { mutableStateOf(PickerThumbs.peek(item.uri)) }
     LaunchedEffect(item.uri) { if (bmp == null) bmp = PickerThumbs.load(ctx, item) }
     val image = remember(bmp) { bmp?.asImageBitmap() }
@@ -522,7 +557,15 @@ private fun PickerCell(item: PickerItem, number: Int, tooBig: Boolean, accent: C
         Modifier
             .aspectRatio(1f)
             .background(Color(0xFF2A2C33))
-            .clickable(onClick = onClick)
+            .pointerInput(item.uri) {
+                detectTapGestures(
+                    onTap = { click() },
+                    onLongPress = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longClick()
+                    }
+                )
+            }
     ) {
         if (image != null) {
             Image(
@@ -609,5 +652,176 @@ private fun PillButton(text: String, fill: Color, ink: Color, onClick: () -> Uni
         contentAlignment = Alignment.Center
     ) {
         BasicText(text, style = TextStyle(color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center))
+    }
+}
+
+// ---------------------------------------------------------------------- long-press preview
+
+/** Decodes [uri] to at most [maxSide] px on the long side, turned the right way up. */
+private fun decodePreview(ctx: Context, uri: Uri, maxSide: Int): Bitmap? {
+    val cr = ctx.contentResolver
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    val raw = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: return null
+    val deg = runCatching { cr.openInputStream(uri)?.use { ExifInterface(it).rotationDegrees } }.getOrNull() ?: 0
+    if (deg == 0) return raw
+    val m = Matrix().apply { postRotate(deg.toFloat()) }
+    return Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+}
+
+/**
+ * Full screen look at one file of the grid: a picture (pinch / double tap to zoom) or a video (plays at once, tap =
+ * pause / play). The button at the bottom selects / unselects it, X (or back) closes the preview.
+ */
+@Composable
+private fun PickerPreview(item: PickerItem, number: Int, accent: Color, onToggle: () -> Unit, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val enter = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, tween(220, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = enter.value
+                val sc = 0.94f + 0.06f * enter.value
+                scaleX = sc
+                scaleY = sc
+            }
+            .background(Color.Black)
+            .pointerInput(Unit) { detectTapGestures { } }
+    ) {
+        if (item.video) PreviewVideo(item) else PreviewImage(item)
+
+        // close
+        Box(
+            Modifier
+                .align(Alignment.TopStart)
+                .statusBarsPadding()
+                .padding(14.dp)
+                .size(44.dp)
+                .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center
+        ) { GlyphIcon(R.drawable.ic_close, Color.White, 22.dp) }
+
+        // select / unselect
+        Row(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(20.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (number > 0) accent else Color.White.copy(alpha = 0.22f))
+                .clickable(onClick = onToggle)
+                .padding(horizontal = 26.dp, vertical = 13.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (number > 0) {
+                GlyphIcon(R.drawable.ic_check, Color.White, 20.dp)
+                Spacer(Modifier.width(8.dp))
+            }
+            BasicText(
+                if (number > 0) stringResource(R.string.picker_selected, number) else stringResource(R.string.picker_select),
+                style = TextStyle(color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            )
+        }
+    }
+}
+
+@Composable
+private fun PreviewImage(item: PickerItem) {
+    val ctx = LocalContext.current
+    // the small preview of the grid shows at once, the sharp picture replaces it when it is decoded
+    var bmp by remember(item.uri) { mutableStateOf(PickerThumbs.peek(item.uri)) }
+    LaunchedEffect(item.uri) {
+        val full = withContext(Dispatchers.IO) { runCatching { decodePreview(ctx, item.uri, 2400) }.getOrNull() }
+        if (full != null) bmp = full
+    }
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    val image = remember(bmp) { bmp?.asImageBitmap() }
+    if (image != null) {
+        Image(
+            image, null,
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        scale = (scale * zoom).coerceIn(1f, 5f)
+                        offset = if (scale <= 1.01f) Offset.Zero else offset + pan
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = {
+                        if (scale > 1.01f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else scale = 2.5f
+                    })
+                }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+            contentScale = ContentScale.Fit
+        )
+    }
+}
+
+@Composable
+private fun PreviewVideo(item: PickerItem) {
+    var playing by remember(item.uri) { mutableStateOf(true) }
+    var view by remember(item.uri) { mutableStateOf<VideoView?>(null) }
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { c ->
+                VideoView(c).apply {
+                    setVideoURI(item.uri)
+                    setOnPreparedListener { mp ->
+                        mp.isLooping = true
+                        start()
+                    }
+                    view = this
+                }
+            },
+            onRelease = {
+                it.stopPlayback()
+                view = null
+            }
+        )
+        // tap anywhere = pause / play
+        Box(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = {
+                        val v = view ?: return@detectTapGestures
+                        if (v.isPlaying) {
+                            v.pause()
+                            playing = false
+                        } else {
+                            v.start()
+                            playing = true
+                        }
+                    })
+                }
+        )
+        if (!playing) {
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .size(64.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) { GlyphIcon(R.drawable.ic_play, Color.White, 34.dp) }
+        }
     }
 }
