@@ -823,47 +823,54 @@ private fun ChatContent(
                         )
                         val up = chat.uploading
                         val accent = AppAccent.pick(Color(0xFFFF9A2E))
-                        // the mic: only while nothing is typed (and no picture / video is going up)
-                        // hold = record (release sends, slide = cancel / lock), see VoiceMessage.kt
-                        if (draft.isBlank() && up == null) {
-                            VoiceMicButton(
-                                voice = voice,
-                                tint = sub,
-                                modifier = Modifier.padding(bottom = 4.dp),
-                                onCenter = { micCenter.value = it },
-                                onHint = { Toast.makeText(context, voiceHoldHintText, Toast.LENGTH_SHORT).show() },
-                                onStart = onMicHoldStart,
-                                onRelease = onMicRelease
-                            )
-                        }
-                        Box(
-                            Modifier
-                                .padding(bottom = 4.dp)
-                                .size(40.dp)
-                                .pointerInput(up == null) {
-                                    detectTapGestures(onTap = {
-                                        if (up == null) showPicker = true
-                                    })
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (up == null) {
-                                GlyphIcon(R.drawable.ic_attach, sub, 24.dp)
-                            } else {
-                                // sending: a ring that fills up
-                                Canvas(Modifier.size(24.dp)) {
-                                    val sw = 2.5.dp.toPx()
-                                    drawCircle(sub.copy(alpha = 0.25f), style = Stroke(sw))
-                                    drawArc(
-                                        color = accent,
-                                        startAngle = -90f,
-                                        sweepAngle = 360f * up.coerceIn(0.06f, 1f),
-                                        useCenter = false,
-                                        style = Stroke(sw, cap = StrokeCap.Round)
-                                    )
+                        // The mic and the clip are ONE button on one card (AttachMicPill.kt). While nothing is typed (and no
+                        // picture / video is going up) both are there; when a letter is typed the mic melts into the clip
+                        // button, when the text is deleted it comes back out of it (same motion as the edit button).
+                        // mic: hold = record (release sends, slide = cancel / lock), see VoiceMessage.kt
+                        AttachMicPill(
+                            micOn = draft.isBlank() && up == null,
+                            dark = dark,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                            mic = {
+                                VoiceMicButton(
+                                    voice = voice,
+                                    tint = sub,
+                                    onCenter = { micCenter.value = it },
+                                    onHint = { Toast.makeText(context, voiceHoldHintText, Toast.LENGTH_SHORT).show() },
+                                    onStart = onMicHoldStart,
+                                    onRelease = onMicRelease
+                                )
+                            },
+                            attach = {
+                                Box(
+                                    Modifier
+                                        .size(40.dp)
+                                        .pointerInput(up == null) {
+                                            detectTapGestures(onTap = {
+                                                if (up == null) showPicker = true
+                                            })
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (up == null) {
+                                        GlyphIcon(R.drawable.ic_attach, sub, 24.dp)
+                                    } else {
+                                        // sending: a ring that fills up
+                                        Canvas(Modifier.size(24.dp)) {
+                                            val sw = 2.5.dp.toPx()
+                                            drawCircle(sub.copy(alpha = 0.25f), style = Stroke(sw))
+                                            drawArc(
+                                                color = accent,
+                                                startAngle = -90f,
+                                                sweepAngle = 360f * up.coerceIn(0.06f, 1f),
+                                                useCenter = false,
+                                                style = Stroke(sw, cap = StrokeCap.Round)
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                        }
+                        )
                     }
                     // recording: the finger is down (red dot, time, "slide to cancel") or it was locked (trash, time, live shape, stop)
                     if (voice.recording) {
