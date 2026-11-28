@@ -255,6 +255,24 @@ internal object ChatRooms {
     }
 }
 
+/**
+ * "Delete for me": the ids of the messages this person hid on THIS phone (per account + channel).
+ * The message stays in the database for everybody else.
+ */
+internal object ChatHidden {
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("chat_hidden", Context.MODE_PRIVATE)
+
+    fun load(c: Context, uid: String, channelId: String): Set<String> =
+        HashSet(prefs(c).getStringSet("$uid:$channelId", emptySet()) ?: emptySet())
+
+    fun add(c: Context, uid: String, channelId: String, ids: Collection<String>): Set<String> {
+        val all = HashSet(load(c, uid, channelId))
+        all.addAll(ids)
+        prefs(c).edit().putStringSet("$uid:$channelId", all).apply()
+        return all
+    }
+}
+
 /** The messages of one channel: live list + sending. Call [start] when the chat opens and [stop] when it is gone. */
 class ChatState(
     private val context: Context,
@@ -265,6 +283,10 @@ class ChatState(
 ) {
     /** Oldest first. */
     var messages by mutableStateOf<List<ChatMessage>>(ChatCache.peek(channelId) ?: emptyList())
+        private set
+
+    /** Messages hidden with "Delete for me" (this phone only). The screen shows [messages] without them. */
+    var hidden by mutableStateOf<Set<String>>(ChatHidden.load(context, uid, channelId))
         private set
 
     /** True after the first answer of the server (even if it was an error). */
@@ -361,6 +383,29 @@ class ChatState(
         }
         push(true)
         return true
+    }
+
+    /** "Delete for me": these messages (an album = several) disappear from this phone only. */
+    fun hideForMe(msgs: List<ChatMessage>) {
+        if (msgs.isEmpty()) return
+        hidden = ChatHidden.add(context, uid, channelId, msgs.map { it.id })
+    }
+
+    /**
+     * "Delete for everyone": the messages (and the pieces of their pictures / videos) are removed from the database in
+     * ONE write, so either everything goes or nothing does. The list on every phone updates by itself.
+     * [onFailed] runs if the server refuses (the rules only let the sender, the owner, and a supervisor on a
+     * supervisor's message do it); the messages then come back on this phone.
+     */
+    fun deleteForAll(msgs: List<ChatMessage>, onFailed: () -> Unit) {
+        if (msgs.isEmpty()) return
+        val upd = HashMap<String, Any?>()
+        for (m in msgs) {
+            upd["chats/$channelId/messages/${m.id}"] = null
+            if (m.kind != null) upd["chatMedia/$channelId/${m.id}"] = null
+        }
+        FirebaseDatabase.getInstance().reference.updateChildren(upd)
+            .addOnFailureListener { onFailed() }
     }
 
     /**

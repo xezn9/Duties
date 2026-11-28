@@ -69,6 +69,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -369,6 +372,13 @@ private fun ChatContent(
         }
     }
 
+    // long press on a message: a small glass menu next to the bubble (MessageMenu.kt)
+    val haptic = LocalHapticFeedback.current
+    val menuP = remember { Animatable(0f) }
+    var menuTarget by remember { mutableStateOf<MessageTarget?>(null) }
+    var confirmDelete by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    val deleteFailText = stringResource(R.string.msg_delete_failed)
+
     Box(Modifier.fillMaxSize()) {
         // ---------------- background + messages
         Box(
@@ -378,7 +388,7 @@ private fun ChatContent(
         ) {
             ChatBackground(dark, Modifier.fillMaxSize())
             val listState = rememberLazyListState()
-            val msgs = chat.messages
+            val msgs = remember(chat.messages, chat.hidden) { chat.messages.filter { it.id !in chat.hidden } }
             // the profile (bio, @username, banner) of everyone in this chat loads now, so it is ready when a photo is tapped
             LaunchedEffect(msgs.size) { msgs.map { it.uid }.distinct().forEach { UserProfiles.request(context, it) } }
             // files sent together (same album) are one item of the list: one bubble
@@ -470,6 +480,10 @@ private fun ChatContent(
                         onHeight = { heights[m.id] = it },
                         onAvatarClick = onAvatarClick,
                         onOpenMedia = openMedia,
+                        onLongPress = { r ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuTarget = MessageTarget(item.msgs, r, m.uid == uid, messageActions(channel, uid, m))
+                        },
                         fg = fg,
                         time = timeFormat.format(Date(m.createdAtMs))
                     )
@@ -690,6 +704,34 @@ private fun ChatContent(
             }
         }
 
+        // ---------------- long press menu + "delete for everyone?"
+        MessageActionOverlay(
+            target = menuTarget,
+            p = menuP,
+            dark = dark,
+            backdrop = chatBd,
+            onAction = { t, a ->
+                menuTarget = null
+                when (a) {
+                    MessageAction.DeleteAll -> confirmDelete = t.msgs
+                    MessageAction.DeleteMe -> chat.hideForMe(t.msgs)
+                    // pin / reply: empty for now
+                    MessageAction.Pin, MessageAction.PinMe, MessageAction.Reply -> Unit
+                }
+            },
+            onDismiss = { menuTarget = null }
+        )
+        MessageDeleteDialog(
+            request = confirmDelete,
+            dark = dark,
+            backdrop = chatBd,
+            onConfirm = { list ->
+                confirmDelete = null
+                chat.deleteForAll(list) { Toast.makeText(context, deleteFailText, Toast.LENGTH_LONG).show() }
+            },
+            onDismiss = { confirmDelete = null }
+        )
+
         // ---------------- the in-app gallery (slides up over the chat)
         MediaPickerHost(
             visible = showPicker,
@@ -737,11 +779,18 @@ private fun MessageBubble(
     onHeight: (Int) -> Unit,
     onAvatarClick: (ProfileTarget) -> Unit,
     onOpenMedia: (ChatMessage) -> Unit,
+    onLongPress: (Rect) -> Unit,
     fg: Color,
     time: String,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    // long press anywhere on the bubble (text, picture or album) = the message menu, with the bubble's place on the screen
+    var bubbleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val longPress: () -> Unit = {
+        bubbleCoords?.takeIf { it.isAttached }?.let { onLongPress(it.boundsInRoot()) }
+    }
+    val longPressNow by rememberUpdatedState(longPress)
     LaunchedEffect(m.uid) {
         UserPhotos.request(context, m.uid)
         UserProfiles.request(context, m.uid)
@@ -815,13 +864,15 @@ private fun MessageBubble(
                 val isMedia = m.kind != null
                 Column(
                     Modifier
+                        .onGloballyPositioned { bubbleCoords = it }
+                        .pointerInput(Unit) { detectTapGestures(onLongPress = { longPressNow() }) }
                         .background(Color.White, shape)
                         .padding(if (isMedia) PaddingValues(4.dp) else PaddingValues(horizontal = 14.dp, vertical = 8.dp))
                 ) {
                     if (album != null) {
-                        AlbumThumbs(album) { onOpenMedia(it) }
+                        AlbumThumbs(album, onLongPress = { longPressNow() }) { onOpenMedia(it) }
                     } else if (isMedia) {
-                        MediaThumb(m) { onOpenMedia(m) }
+                        MediaThumb(m, onLongPress = { longPressNow() }) { onOpenMedia(m) }
                     } else {
                         BasicText(
                             m.text,

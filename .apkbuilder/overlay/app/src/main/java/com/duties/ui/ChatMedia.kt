@@ -515,7 +515,7 @@ private fun durText(ms: Long): String {
 
 /** The preview inside a message bubble: the small picture, with a play button and the length on a video. Tap = open it. */
 @Composable
-internal fun MediaThumb(m: ChatMessage, onClick: () -> Unit) {
+internal fun MediaThumb(m: ChatMessage, onLongPress: () -> Unit = {}, onClick: () -> Unit) {
     val bmp = remember(m.id, m.thumb) { m.thumb?.let { decodeUserPhoto(it) } }
     val ratio = if (m.w > 0 && m.h > 0) (m.w.toFloat() / m.h).coerceIn(0.6f, 1.8f) else 1f
     Box(
@@ -524,7 +524,7 @@ internal fun MediaThumb(m: ChatMessage, onClick: () -> Unit) {
             .aspectRatio(ratio)
             .clip(RoundedCornerShape(16.dp))
             .background(Color(0xFFE3E6EC))
-            .pointerInput(m.id) { detectTapGestures(onTap = { onClick() }) }
+            .pointerInput(m.id) { detectTapGestures(onTap = { onClick() }, onLongPress = { onLongPress() }) }
     ) {
         if (bmp != null) {
             Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -562,7 +562,7 @@ private val ALBUM_ROWS: Map<Int, List<Int>> = mapOf(
 
 /** The files of one album drawn as a single block of small pictures (tap one = open it). Same width as [MediaThumb]. */
 @Composable
-internal fun AlbumThumbs(items: List<ChatMessage>, onClick: (ChatMessage) -> Unit) {
+internal fun AlbumThumbs(items: List<ChatMessage>, onLongPress: () -> Unit = {}, onClick: (ChatMessage) -> Unit) {
     val sizes = ALBUM_ROWS[items.size] ?: run {
         val l = ArrayList<Int>()
         var left = items.size
@@ -593,19 +593,19 @@ internal fun AlbumThumbs(items: List<ChatMessage>, onClick: (ChatMessage) -> Uni
                 Modifier.fillMaxWidth().height(rowH),
                 horizontalArrangement = Arrangement.spacedBy(gap)
             ) {
-                for (m in rowItems) AlbumCell(m, k, Modifier.weight(1f).fillMaxHeight(), onClick)
+                for (m in rowItems) AlbumCell(m, k, Modifier.weight(1f).fillMaxHeight(), onLongPress, onClick)
             }
         }
     }
 }
 
 @Composable
-private fun AlbumCell(m: ChatMessage, perRow: Int, modifier: Modifier, onClick: (ChatMessage) -> Unit) {
+private fun AlbumCell(m: ChatMessage, perRow: Int, modifier: Modifier, onLongPress: () -> Unit, onClick: (ChatMessage) -> Unit) {
     val bmp = remember(m.id, m.thumb) { m.thumb?.let { decodeUserPhoto(it) } }
     Box(
         modifier
             .background(Color(0xFFE3E6EC))
-            .pointerInput(m.id) { detectTapGestures(onTap = { onClick(m) }) }
+            .pointerInput(m.id) { detectTapGestures(onTap = { onClick(m) }, onLongPress = { onLongPress() }) }
     ) {
         if (bmp != null) {
             Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

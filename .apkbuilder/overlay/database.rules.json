@@ -32,6 +32,8 @@
     //                      inside the chat). Only the OWNER removes a request (Reject) or accepts it (adds the person to "members").
     //   messages/{id}    = { uid, name, text, createdAt }: only members read; only the owner / supervisors write; a message
     //                      can be created only with the sender's own uid and the server time, and it can never be edited.
+    //                      It can be DELETED ("delete for everyone") by its sender, by the owner, or by a supervisor when the message
+    //                      is the owner's / another supervisor's. ("Delete for me" is only saved on the phone, not here.)
     // The owner can delete the whole chat (when the channel is deleted).
 
     ".read": false,
@@ -215,8 +217,10 @@
         "messages": {
           ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()",
           "$mid": {
-            // only the owner and the supervisors may CREATE a message (no edit, no delete)
-            ".write": "auth != null && !data.exists() && newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
+            // CREATE: only the owner and the supervisors (a message can never be edited).
+            // DELETE ("delete for everyone"): the person who sent it, the owner, or a supervisor on a message of the owner / of
+            //   another supervisor (a supervisor can not delete the message of an ordinary member who used to be a supervisor).
+            ".write": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists() && ((!data.exists() && newData.exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())) || (data.exists() && !newData.exists() && (data.child('uid').val() === auth.uid || root.child('chats').child($cid).child('owner').val() === auth.uid || (root.child('chats').child($cid).child('admins').child(auth.uid).exists() && (data.child('uid').val() === root.child('chats').child($cid).child('owner').val() || root.child('chats').child($cid).child('admins').child(data.child('uid').val()).exists())))))",
             ".validate": "newData.hasChildren(['uid', 'name', 'text', 'createdAt']) && newData.child('uid').val() === auth.uid",
             "uid": {
               ".validate": "newData.isString()"
@@ -282,6 +286,9 @@
         ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()",
         ".write": "auth != null && !newData.exists() && root.child('chats').child($cid).child('owner').val() === auth.uid",
         "$mid": {
+          // delete ALL the pieces of one message ("delete for everyone"): the sender of the message, the owner, or a supervisor on a
+          // message of the owner / of another supervisor
+          ".write": "auth != null && !newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('messages').child($mid).child('uid').val() === auth.uid || root.child('chats').child($cid).child('owner').val() === auth.uid || (root.child('chats').child($cid).child('admins').child(auth.uid).exists() && (root.child('chats').child($cid).child('messages').child($mid).child('uid').val() === root.child('chats').child($cid).child('owner').val() || root.child('chats').child($cid).child('admins').child(root.child('chats').child($cid).child('messages').child($mid).child('uid').val()).exists())))",
           "$i": {
             ".write": "auth != null && !data.exists() && newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
             ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 524288"

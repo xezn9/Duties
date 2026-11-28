@@ -313,4 +313,14 @@
     <string name="join_req_already">طلبك مرسل من قبل، بانتظار موافقة المالك</string>
     <string name="join_req_failed">ما گدرت أرسل الطلب، تأكد من الإنترنت وجرب مرة ثانية</string>
     <string name="join_req_action_failed">ما تم الإجراء، تأكد من الإنترنت وجرب مرة ثانية</string>
+    <!-- long press on a message -->
+    <string name="msg_menu_delete_all">حذف للجميع</string>
+    <string name="msg_menu_delete_me">حذف لدي</string>
+    <string name="msg_menu_pin">تثبيت</string>
+    <string name="msg_menu_pin_me">تثبيت لدي</string>
+    <string name="msg_menu_reply">رد</string>
+    <string name="msg_confirm_delete_all_title">حذف للجميع؟</string>
+    <string name="msg_confirm_delete_all_msg">راح تنحذف من عند كل أعضاء القناة وما ترجع.</string>
+    <string name="msg_confirm_delete_yes">حذف</string>
+    <string name="msg_delete_failed">ما گدرت أحذف، تأكد من الانترنت وجرّب مرة ثانية</string>
 </resources>
