@@ -143,9 +143,10 @@ internal object ChatMedia {
         uid: String,
         senderName: String,
         uri: Uri,
+        reply: ReplyRef? = null,
         onProgress: (Float) -> Unit
     ): Result = try {
-        sendInner(ctx, channelId, channelName, uid, senderName, uri, onProgress)
+        sendInner(ctx, channelId, channelName, uid, senderName, uri, reply, onProgress)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -159,6 +160,7 @@ internal object ChatMedia {
         uid: String,
         senderName: String,
         uri: Uri,
+        reply: ReplyRef?,
         onProgress: (Float) -> Unit
     ): Result {
         val msgRef = db().getReference("chats").child(channelId).child("messages").push()
@@ -170,6 +172,7 @@ internal object ChatMedia {
         map["name"] = senderName
         map["text"] = ctx.getString(if (up.video) R.string.chat_media_video else R.string.chat_media_image)
         map["createdAt"] = ServerValue.TIMESTAMP
+        if (reply != null) for ((k, v) in reply.fields()) map[k] = v
         val ok = withTimeoutOrNull(30_000) {
             msgRef.setValue(map).await()
             true
@@ -192,9 +195,10 @@ internal object ChatMedia {
         uid: String,
         senderName: String,
         uris: List<Uri>,
+        reply: ReplyRef? = null,
         onProgress: (Float) -> Unit
     ): Result = try {
-        sendAlbumInner(ctx, channelId, channelName, uid, senderName, uris, onProgress)
+        sendAlbumInner(ctx, channelId, channelName, uid, senderName, uris, reply, onProgress)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Throwable) {
@@ -208,6 +212,7 @@ internal object ChatMedia {
         uid: String,
         senderName: String,
         uris: List<Uri>,
+        reply: ReplyRef?,
         onProgress: (Float) -> Unit
     ): Result {
         val msgs = db().getReference("chats").child(channelId).child("messages")
@@ -230,6 +235,8 @@ internal object ChatMedia {
             f["group"] = group
             f["gi"] = i
             f["gn"] = n
+            // the reply is written on the first file of the album (the bubble shows it from there)
+            if (i == 0 && reply != null) for ((k, v) in reply.fields()) f[k] = v
             update[mids[i]] = f
         }
         val ok = withTimeoutOrNull(40_000) {

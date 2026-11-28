@@ -34,6 +34,8 @@
     //                      can be created only with the sender's own uid and the server time, and it can never be edited.
     //                      It can be DELETED ("delete for everyone") by its sender, by the owner, or by a supervisor when the message
     //                      is the owner's / another supervisor's. ("Delete for me" is only saved on the phone, not here.)
+    //   pins/{messageId} = true : a message pinned for everybody (owner / supervisors write, members read).
+    //   messages also may carry replyId / replyName / replyText when they answer another message.
     // The owner can delete the whole chat (when the channel is deleted).
 
     ".read": false,
@@ -214,6 +216,16 @@
           }
         },
 
+        // pinned messages (pinned for EVERYBODY): pins/{messageId} = true. Members read; only the owner and the supervisors write
+        // (pin / unpin; a pin also goes when its message is deleted for everyone).
+        "pins": {
+          ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()",
+          "$mid": {
+            ".write": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
+            ".validate": "newData.val() === true"
+          }
+        },
+
         "messages": {
           ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()",
           "$mid": {
@@ -265,6 +277,16 @@
             },
             "gn": {
               ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 20"
+            },
+            // reply: the message this one answers (its id, a copy of its sender's name and a short piece of its text)
+            "replyId": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 40"
+            },
+            "replyName": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            },
+            "replyText": {
+              ".validate": "newData.isString() && newData.val().length <= 120"
             },
             "$other": {
               ".validate": false

@@ -62,12 +62,13 @@ import kotlin.math.roundToInt
 /*
  * MessageMenu.kt — what a long press on a message (inside a chat) opens.
  *
- *   The person who SENT the message, and the owner / supervisors on a message of another supervisor:
- *        Delete for everyone, Delete for me, Pin, Reply
+ *   The owner / a supervisor, on his own message or on the message of another supervisor:
+ *        Delete for everyone, Delete for me, Pin (or Unpin), Reply
  *   Everybody else (an ordinary member on a message of somebody else):
- *        Pin for me, Delete for me
+ *        Pin for me (or Unpin for me), Delete for me
  *
- *  Only "Delete for everyone" and "Delete for me" really do something for now. Pin / Reply only close the menu.
+ *  Pin = for everybody (stored in the database, only supervisors), Pin for me = this phone only.
+ *  Reply = the message is quoted in the next message that is sent (see ChatScreen / Pins.kt).
  *  The look is the one of the channel menu (ChannelMenu.kt): a small glass menu that springs open next to the bubble.
  */
 
@@ -76,7 +77,7 @@ private val MSG_MENU_W = 220.dp
 private val MSG_ITEM_H = 50.dp
 private val MSG_MENU_PAD = 8.dp
 
-internal enum class MessageAction { DeleteAll, DeleteMe, Pin, PinMe, Reply }
+internal enum class MessageAction { DeleteAll, DeleteMe, Pin, Unpin, PinMe, UnpinMe, Reply }
 
 /** The message (or the album = several messages) that was pressed, where its bubble is, and what the menu offers. */
 internal class MessageTarget(
@@ -87,17 +88,37 @@ internal class MessageTarget(
 )
 
 /**
- * What the person may do with [m] (the same rules are enforced by database.rules.json):
- *  - his own message, or (owner / supervisor) a message of the owner / another supervisor -> the 4 options
+ * What the person may do with [m] (delete / pin are also enforced by database.rules.json):
+ *  - owner / supervisor on his own message or on a message of the owner / another supervisor -> the 4 options
+ *  - his own message but he is not a supervisor any more -> delete for everyone, delete for me, pin for me
  *  - anything else -> pin for me, delete for me
+ * [pinned] = pinned for everybody, [pinnedMe] = pinned for me only.
  */
-internal fun messageActions(channel: Channel, uid: String, m: ChatMessage): List<MessageAction> {
+internal fun messageActions(
+    channel: Channel,
+    uid: String,
+    m: ChatMessage,
+    pinned: Boolean,
+    pinnedMe: Boolean
+): List<MessageAction> {
     val iAmSupervisor = channel.canWrite(uid)
     val senderIsSupervisor = m.uid == channel.ownerUid || m.uid in channel.admins
-    return if (m.uid == uid || (iAmSupervisor && senderIsSupervisor)) {
-        listOf(MessageAction.DeleteAll, MessageAction.DeleteMe, MessageAction.Pin, MessageAction.Reply)
-    } else {
-        listOf(MessageAction.PinMe, MessageAction.DeleteMe)
+    // an ordinary member has nothing to do with a message that is already pinned for everybody
+    val pinMe: MessageAction? = when {
+        pinnedMe -> MessageAction.UnpinMe
+        pinned -> null
+        else -> MessageAction.PinMe
+    }
+    return when {
+        iAmSupervisor && (m.uid == uid || senderIsSupervisor) ->
+            listOf(
+                MessageAction.DeleteAll,
+                MessageAction.DeleteMe,
+                if (pinned) MessageAction.Unpin else MessageAction.Pin,
+                MessageAction.Reply
+            )
+        m.uid == uid -> listOfNotNull(MessageAction.DeleteAll, MessageAction.DeleteMe, pinMe)
+        else -> listOfNotNull(pinMe, MessageAction.DeleteMe)
     }
 }
 
@@ -205,7 +226,7 @@ internal fun MessageActionOverlay(
                     icon = when (a) {
                         MessageAction.DeleteAll -> R.drawable.ic_delete_all
                         MessageAction.DeleteMe -> R.drawable.ic_delete
-                        MessageAction.Pin, MessageAction.PinMe -> R.drawable.ic_pin
+                        MessageAction.Pin, MessageAction.PinMe, MessageAction.Unpin, MessageAction.UnpinMe -> R.drawable.ic_pin
                         MessageAction.Reply -> R.drawable.ic_reply
                     },
                     label = stringResource(
@@ -214,6 +235,8 @@ internal fun MessageActionOverlay(
                             MessageAction.DeleteMe -> R.string.msg_menu_delete_me
                             MessageAction.Pin -> R.string.msg_menu_pin
                             MessageAction.PinMe -> R.string.msg_menu_pin_me
+                            MessageAction.Unpin -> R.string.msg_menu_unpin
+                            MessageAction.UnpinMe -> R.string.msg_menu_unpin_me
                             MessageAction.Reply -> R.string.msg_menu_reply
                         }
                     ),

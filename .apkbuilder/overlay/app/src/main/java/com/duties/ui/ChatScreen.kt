@@ -96,6 +96,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duties.R
+import kotlinx.coroutines.delay
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.animation.core.animateFloatAsState
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import java.text.DateFormat
@@ -315,6 +320,13 @@ private fun ChatContent(
         onDispose { chat.stop() }
     }
 
+    // the messages the person sees ("delete for me" ones are left out); an album is one item of the list
+    val listState = rememberLazyListState()
+    val msgs = remember(chat.messages, chat.hidden) { chat.messages.filter { it.id !in chat.hidden } }
+    val reversed = remember(msgs) { groupAlbums(msgs).asReversed() }
+    // the message that the next one will answer (the strip above the writing bar)
+    var replyTo by remember { mutableStateOf<ReplyRef?>(null) }
+
     // requests to join a PRIVATE channel (JoinRequests.kt): only the owner and the supervisors can read them (the rules
     // refuse everybody else), they show as cards at the bottom of the chat. Only the owner has the Accept / Reject buttons.
     val canReview = channel.ownerUid == uid || uid in channel.admins
@@ -343,7 +355,9 @@ private fun ChatContent(
     // The system picker is only the fallback when the person does not give the app access to his pictures.
     var showPicker by remember { mutableStateOf(false) }
     val sendPicked: (List<android.net.Uri>) -> Unit = { uris ->
-        chat.sendAlbum(uris) { tooBig ->
+        val replied = replyTo
+        replyTo = null
+        chat.sendAlbum(uris, replied) { tooBig ->
             Toast.makeText(context, if (tooBig) mediaTooBigText else failText, Toast.LENGTH_LONG).show()
         }
     }
@@ -378,6 +392,32 @@ private fun ChatContent(
     var menuTarget by remember { mutableStateOf<MessageTarget?>(null) }
     var confirmDelete by remember { mutableStateOf<List<ChatMessage>?>(null) }
     val deleteFailText = stringResource(R.string.msg_delete_failed)
+    val pinFailText = stringResource(R.string.msg_pin_failed)
+    val focusReq = remember { FocusRequester() }
+
+    // pinned messages (for everybody + the ones pinned for me), newest first
+    var pickerOpen by remember { mutableStateOf(false) }
+    val pinnedMsgs = remember(msgs, chat.pins, chat.localPins) {
+        msgs.filter { it.id in chat.pins || it.id in chat.localPins }.sortedByDescending { it.createdAtMs }
+    }
+    LaunchedEffect(pinnedMsgs.size) { if (pinnedMsgs.size < 2) pickerOpen = false }
+
+    // go to a message (pinned list, tap on a quote): the list scrolls there and the bubble flashes
+    var highlightId by remember { mutableStateOf<String?>(null) }
+    val reqCount = requestsState.requests.size
+    val jumpTo: (String) -> Unit = { id ->
+        val idx = reversed.indexOfFirst { ci -> ci.msgs.any { it.id == id } }
+        if (idx >= 0) {
+            mediaScope.launch {
+                val vh = listState.layoutInfo.viewportSize.height
+                // the list is upside down (the newest at the bottom): a negative offset leaves room, the bubble lands near the middle
+                listState.animateScrollToItem(reqCount + idx, -(vh / 3))
+                highlightId = id
+                delay(1300)
+                if (highlightId == id) highlightId = null
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         // ---------------- background + messages
@@ -387,12 +427,9 @@ private fun ChatContent(
                 .layerBackdrop(chatBd)
         ) {
             ChatBackground(dark, Modifier.fillMaxSize())
-            val listState = rememberLazyListState()
-            val msgs = remember(chat.messages, chat.hidden) { chat.messages.filter { it.id !in chat.hidden } }
             // the profile (bio, @username, banner) of everyone in this chat loads now, so it is ready when a photo is tapped
             LaunchedEffect(msgs.size) { msgs.map { it.uid }.distinct().forEach { UserProfiles.request(context, it) } }
             // files sent together (same album) are one item of the list: one bubble
-            val reversed = remember(msgs) { groupAlbums(msgs).asReversed() }
             val last = msgs.lastOrNull()
             // messages that were there when the chat opened do not animate; the ones that arrive later do
             val known = remember { HashSet<String>() }
@@ -482,8 +519,13 @@ private fun ChatContent(
                         onOpenMedia = openMedia,
                         onLongPress = { r ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            menuTarget = MessageTarget(item.msgs, r, m.uid == uid, messageActions(channel, uid, m))
+                            menuTarget = MessageTarget(
+                                item.msgs, r, m.uid == uid,
+                                messageActions(channel, uid, m, m.id in chat.pins, m.id in chat.localPins)
+                            )
                         },
+                        highlight = highlightId != null && item.msgs.any { it.id == highlightId },
+                        onJump = jumpTo,
                         fg = fg,
                         time = timeFormat.format(Date(m.createdAtMs))
                     )
@@ -506,14 +548,18 @@ private fun ChatContent(
         }
 
         // ---------------- top: settings, name bar (photo + name), back
-        Row(
+        Column(
             Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .onSizeChanged { topPx = it.height }
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .graphicsLayer { alpha = seg(reveal(), 0.1f, 0.8f) },
+                .graphicsLayer { alpha = seg(reveal(), 0.1f, 0.8f) }
+        ) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // first child = the right end (the app is right-to-left): back
@@ -559,6 +605,19 @@ private fun ChatContent(
                 horizontalPadding = 0.dp,
                 onClick = { }
             ) { GlyphIcon(R.drawable.ic_settings, WhiteButtonInk, 22.dp) }
+        }
+        // pinned messages: one = a tap goes to it, several = a tap opens the list to choose from
+        if (pinnedMsgs.isNotEmpty()) {
+            PinnedBar(
+                count = pinnedMsgs.size,
+                text = messageSnippet(context, pinnedMsgs.first()),
+                backdrop = chatBd,
+                dark = dark,
+                onClick = {
+                    if (pinnedMsgs.size == 1) jumpTo(pinnedMsgs.first().id) else pickerOpen = true
+                }
+            )
+        }
         }
 
         // ---------------- bottom: writing bar (opens the keyboard) + send
@@ -621,6 +680,10 @@ private fun ChatContent(
                         .heightIn(min = BAR_BUTTON),
                     contentAlignment = Alignment.CenterStart
                 ) {
+                    Column {
+                    replyTo?.let { r ->
+                        ReplyStrip(r.name, r.text, sub, fg) { replyTo = null }
+                    }
                     // right-to-left: the text starts at the right, the clip button (picture / video) is at the left end
                     Row(
                         Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp),
@@ -635,7 +698,7 @@ private fun ChatContent(
                                 textDirection = TextDirection.Content
                             ),
                             cursorBrush = SolidColor(AppAccent.pick(Color(0xFFFF9A2E))),
-                            modifier = Modifier.weight(1f).padding(vertical = 13.dp),
+                            modifier = Modifier.weight(1f).padding(vertical = 13.dp).focusRequester(focusReq),
                             decorationBox = { inner ->
                                 Box(contentAlignment = Alignment.CenterStart) {
                                     if (draft.isEmpty()) {
@@ -679,6 +742,7 @@ private fun ChatContent(
                             }
                         }
                     }
+                    }
                 }
                 GlassSurface(
                     backdrop = chatBd,
@@ -686,10 +750,13 @@ private fun ChatContent(
                     modifier = Modifier.size(BAR_BUTTON),
                     onClick = {
                         if (canSend) {
-                            val sent = chat.send(draft) {
+                            val sent = chat.send(draft, replyTo) {
                                 Toast.makeText(context, failText, Toast.LENGTH_SHORT).show()
                             }
-                            if (sent) draft = ""
+                            if (sent) {
+                                draft = ""
+                                replyTo = null
+                            }
                         }
                     }
                 ) {
@@ -715,11 +782,35 @@ private fun ChatContent(
                 when (a) {
                     MessageAction.DeleteAll -> confirmDelete = t.msgs
                     MessageAction.DeleteMe -> chat.hideForMe(t.msgs)
-                    // pin / reply: empty for now
-                    MessageAction.Pin, MessageAction.PinMe, MessageAction.Reply -> Unit
+                    MessageAction.Pin -> chat.setPinned(t.msgs.first().id, true) {
+                        Toast.makeText(context, pinFailText, Toast.LENGTH_LONG).show()
+                    }
+                    MessageAction.Unpin -> chat.setPinned(t.msgs.first().id, false) {
+                        Toast.makeText(context, pinFailText, Toast.LENGTH_LONG).show()
+                    }
+                    MessageAction.PinMe -> chat.setPinnedForMe(t.msgs.first().id, true)
+                    MessageAction.UnpinMe -> chat.setPinnedForMe(t.msgs.first().id, false)
+                    MessageAction.Reply -> {
+                        replyTo = replyRefOf(context, t.msgs)
+                        runCatching { focusReq.requestFocus() }
+                    }
                 }
             },
             onDismiss = { menuTarget = null }
+        )
+        PinPickerOverlay(
+            open = pickerOpen && pinnedMsgs.size > 1,
+            items = pinnedMsgs,
+            topPx = topPx,
+            dark = dark,
+            backdrop = chatBd,
+            textOf = { messageSnippet(context, it) },
+            timeOf = { timeFormat.format(Date(it.createdAtMs)) },
+            onPick = { m ->
+                pickerOpen = false
+                jumpTo(m.id)
+            },
+            onDismiss = { pickerOpen = false }
         )
         MessageDeleteDialog(
             request = confirmDelete,
@@ -727,7 +818,7 @@ private fun ChatContent(
             backdrop = chatBd,
             onConfirm = { list ->
                 confirmDelete = null
-                chat.deleteForAll(list) { Toast.makeText(context, deleteFailText, Toast.LENGTH_LONG).show() }
+                chat.deleteForAll(list, channel.canWrite(uid)) { Toast.makeText(context, deleteFailText, Toast.LENGTH_LONG).show() }
             },
             onDismiss = { confirmDelete = null }
         )
@@ -780,6 +871,8 @@ private fun MessageBubble(
     onAvatarClick: (ProfileTarget) -> Unit,
     onOpenMedia: (ChatMessage) -> Unit,
     onLongPress: (Rect) -> Unit,
+    highlight: Boolean,
+    onJump: (String) -> Unit,
     fg: Color,
     time: String,
     modifier: Modifier = Modifier
@@ -791,6 +884,9 @@ private fun MessageBubble(
         bubbleCoords?.takeIf { it.isAttached }?.let { onLongPress(it.boundsInRoot()) }
     }
     val longPressNow by rememberUpdatedState(longPress)
+    // after "go to the message" the bubble flashes a warm color for a moment
+    val flash by animateFloatAsState(if (highlight) 1f else 0f, tween(350), label = "bubbleFlash")
+    val bubbleColor = lerp(Color.White, Color(0xFFFFE3B0), flash)
     LaunchedEffect(m.uid) {
         UserPhotos.request(context, m.uid)
         UserProfiles.request(context, m.uid)
@@ -866,9 +962,19 @@ private fun MessageBubble(
                     Modifier
                         .onGloballyPositioned { bubbleCoords = it }
                         .pointerInput(Unit) { detectTapGestures(onLongPress = { longPressNow() }) }
-                        .background(Color.White, shape)
+                        .background(bubbleColor, shape)
                         .padding(if (isMedia) PaddingValues(4.dp) else PaddingValues(horizontal = 14.dp, vertical = 8.dp))
                 ) {
+                    val replyId = m.replyId
+                    if (replyId != null) {
+                        ReplyQuote(
+                            name = m.replyName.orEmpty(),
+                            text = m.replyText.orEmpty(),
+                            isMedia = isMedia,
+                            onTap = { onJump(replyId) },
+                            onLongPress = { longPressNow() }
+                        )
+                    }
                     if (album != null) {
                         AlbumThumbs(album, onLongPress = { longPressNow() }) { onOpenMedia(it) }
                     } else if (isMedia) {

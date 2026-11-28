@@ -323,4 +323,12 @@
     <string name="msg_confirm_delete_all_msg">راح تنحذف من عند كل أعضاء القناة وما ترجع.</string>
     <string name="msg_confirm_delete_yes">حذف</string>
     <string name="msg_delete_failed">ما گدرت أحذف، تأكد من الانترنت وجرّب مرة ثانية</string>
+    <!-- pin + reply -->
+    <string name="msg_menu_unpin">إلغاء التثبيت</string>
+    <string name="msg_menu_unpin_me">إلغاء التثبيت لدي</string>
+    <string name="msg_pin_failed">ما گدرت أثبّت، تأكد من الانترنت وجرّب مرة ثانية</string>
+    <string name="pin_bar_one">رسالة مثبتة</string>
+    <string name="pin_bar_many">%1$d رسائل مثبتة</string>
+    <string name="pin_picker_title">الرسائل المثبتة</string>
+    <string name="reply_to_name">رد على %1$s</string>
 </resources>

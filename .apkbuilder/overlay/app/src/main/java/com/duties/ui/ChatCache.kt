@@ -63,7 +63,10 @@ object ChatCache {
                         durMs = o.optLong("d"),
                         group = o.optString("g").ifEmpty { null },
                         gi = o.optInt("gi"),
-                        gn = o.optInt("gn", 1)
+                        gn = o.optInt("gn", 1),
+                        replyId = o.optString("ri").ifEmpty { null },
+                        replyName = o.optString("rn").ifEmpty { null },
+                        replyText = o.optString("rt").ifEmpty { null }
                     )
                 }
             }
@@ -96,6 +99,9 @@ object ChatCache {
                             .put("s", m.size).put("d", m.durMs)
                         if (m.thumb != null) o.put("th", m.thumb)
                         if (m.group != null) o.put("g", m.group).put("gi", m.gi).put("gn", m.gn)
+                    }
+                    if (m.replyId != null) {
+                        o.put("ri", m.replyId).put("rn", m.replyName ?: "").put("rt", m.replyText ?: "")
                     }
                     arr.put(o)
                 }

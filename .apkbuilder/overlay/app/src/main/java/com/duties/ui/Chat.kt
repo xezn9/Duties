@@ -54,8 +54,21 @@ class ChatMessage(
     // album: pictures / videos sent together share one [group]; [gi] = place inside it, [gn] = how many (see ChatMedia.sendAlbum)
     val group: String? = null,
     val gi: Int = 0,
-    val gn: Int = 1
+    val gn: Int = 1,
+    // reply: the message this one answers (id + a copy of the sender's name and a short piece of its text), null = not a reply
+    val replyId: String? = null,
+    val replyName: String? = null,
+    val replyText: String? = null
 )
+
+/** What a reply points to. [fields] are written inside the new message (see database.rules.json: replyId / replyName / replyText). */
+class ReplyRef(val id: String, val name: String, val text: String) {
+    fun fields(): Map<String, String> = mapOf(
+        "replyId" to id,
+        "replyName" to name.take(24),
+        "replyText" to text.take(120)
+    )
+}
 
 /**
  * The rooms (owner + members) in the Realtime Database. Every call is "fire and forget": a failure here must never
@@ -259,8 +272,8 @@ internal object ChatRooms {
  * "Delete for me": the ids of the messages this person hid on THIS phone (per account + channel).
  * The message stays in the database for everybody else.
  */
-internal object ChatHidden {
-    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences("chat_hidden", Context.MODE_PRIVATE)
+internal class LocalIdSet(private val file: String) {
+    private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(file, Context.MODE_PRIVATE)
 
     fun load(c: Context, uid: String, channelId: String): Set<String> =
         HashSet(prefs(c).getStringSet("$uid:$channelId", emptySet()) ?: emptySet())
@@ -271,7 +284,20 @@ internal object ChatHidden {
         prefs(c).edit().putStringSet("$uid:$channelId", all).apply()
         return all
     }
+
+    fun remove(c: Context, uid: String, channelId: String, ids: Collection<String>): Set<String> {
+        val all = HashSet(load(c, uid, channelId))
+        all.removeAll(ids.toSet())
+        prefs(c).edit().putStringSet("$uid:$channelId", all).apply()
+        return all
+    }
 }
+
+/** "Delete for me": messages hidden on THIS phone. */
+internal val ChatHidden = LocalIdSet("chat_hidden")
+
+/** "Pin for me": messages pinned for this person only, on THIS phone (the pins of everybody are in the database: chats/{id}/pins). */
+internal val ChatPinsLocal = LocalIdSet("chat_pins_local")
 
 /** The messages of one channel: live list + sending. Call [start] when the chat opens and [stop] when it is gone. */
 class ChatState(
@@ -289,6 +315,14 @@ class ChatState(
     var hidden by mutableStateOf<Set<String>>(ChatHidden.load(context, uid, channelId))
         private set
 
+    /** Ids of the messages pinned for EVERYBODY by the owner / a supervisor (chats/{channel}/pins). */
+    var pins by mutableStateOf<Set<String>>(emptySet())
+        private set
+
+    /** Ids pinned "for me" only (this phone). */
+    var localPins by mutableStateOf<Set<String>>(ChatPinsLocal.load(context, uid, channelId))
+        private set
+
     /** True after the first answer of the server (even if it was an error). */
     var loaded by mutableStateOf(false)
         private set
@@ -304,6 +338,24 @@ class ChatState(
     private var query: Query? = null
     private var listener: ValueEventListener? = null
     private var healed = false
+    private var pinsQuery: Query? = null
+    private var pinsListener: ValueEventListener? = null
+
+    /** Listens to the pins of the channel (called again after the person was added to the room). */
+    private fun listenPins() {
+        pinsQuery?.let { q -> pinsListener?.let { q.removeEventListener(it) } }
+        val ref = FirebaseDatabase.getInstance().getReference("chats").child(channelId).child("pins")
+        val l = object : ValueEventListener {
+            override fun onDataChange(snapshot: DataSnapshot) {
+                pins = snapshot.children.mapNotNull { it.key }.toSet()
+            }
+
+            override fun onCancelled(error: DatabaseError) {}
+        }
+        ref.addValueEventListener(l)
+        pinsQuery = ref
+        pinsListener = l
+    }
 
     fun start() {
         if (listener != null) return
@@ -332,7 +384,10 @@ class ChatState(
                     healed = true
                     val self = this
                     ChatRooms.addSelf(channelId, uid) { ok ->
-                        if (ok && listener === self) q.addValueEventListener(self)
+                        if (ok && listener === self) {
+                            q.addValueEventListener(self)
+                            listenPins()
+                        }
                     }
                 }
                 // with saved messages on the screen the chat is still usable: no error text over them
@@ -343,6 +398,7 @@ class ChatState(
         q.addValueEventListener(l)
         query = q
         listener = l
+        listenPins()
     }
 
     fun stop() {
@@ -351,27 +407,29 @@ class ChatState(
         if (q != null && l != null) q.removeEventListener(l)
         query = null
         listener = null
+        pinsQuery?.let { pq -> pinsListener?.let { pq.removeEventListener(it) } }
+        pinsQuery = null
+        pinsListener = null
     }
 
     /**
      * Sends [text] (it shows at once on this phone, the server confirms a moment later).
      * [onFailed] runs if the server refuses it (the message then disappears from the list).
-     * Returns false when there is nothing to send.
+     * Returns false when there is nothing to send. [reply] = the message this one answers.
      */
-    fun send(text: String, onFailed: () -> Unit): Boolean {
+    fun send(text: String, reply: ReplyRef? = null, onFailed: () -> Unit): Boolean {
         val t = text.trim().take(MAX_TEXT)
         if (t.isEmpty()) return false
         val name = senderName().trim().take(24).ifBlank { "?" }
         fun push(retry: Boolean) {
             val ref = FirebaseDatabase.getInstance().getReference("chats").child(channelId).child("messages").push()
-            ref.setValue(
-                mapOf(
-                    "uid" to uid,
-                    "name" to name,
-                    "text" to t,
-                    "createdAt" to ServerValue.TIMESTAMP
-                )
-            ).addOnSuccessListener {
+            val fields = HashMap<String, Any>()
+            fields["uid"] = uid
+            fields["name"] = name
+            fields["text"] = t
+            fields["createdAt"] = ServerValue.TIMESTAMP
+            if (reply != null) fields.putAll(reply.fields())
+            ref.setValue(fields).addOnSuccessListener {
                 // the server has the message: the other members get a push notification (FCM, even if their app is closed)
                 ref.key?.let { com.duties.Push.notifyServer(channelId, it, channelName) }
             }.addOnFailureListener {
@@ -397,28 +455,43 @@ class ChatState(
      * [onFailed] runs if the server refuses (the rules only let the sender, the owner, and a supervisor on a
      * supervisor's message do it); the messages then come back on this phone.
      */
-    fun deleteForAll(msgs: List<ChatMessage>, onFailed: () -> Unit) {
+    fun deleteForAll(msgs: List<ChatMessage>, alsoUnpin: Boolean, onFailed: () -> Unit) {
         if (msgs.isEmpty()) return
         val upd = HashMap<String, Any?>()
         for (m in msgs) {
             upd["chats/$channelId/messages/${m.id}"] = null
+            // the pin of a deleted message goes too (only a supervisor may write pins, see the rules)
+            if (alsoUnpin) upd["chats/$channelId/pins/${m.id}"] = null
             if (m.kind != null) upd["chatMedia/$channelId/${m.id}"] = null
         }
         FirebaseDatabase.getInstance().reference.updateChildren(upd)
             .addOnFailureListener { onFailed() }
     }
 
+    /** Pin / unpin for EVERYBODY (owner and supervisors only: the rules refuse anybody else). */
+    fun setPinned(id: String, on: Boolean, onFailed: () -> Unit) {
+        FirebaseDatabase.getInstance().getReference("chats").child(channelId).child("pins").child(id)
+            .setValue(if (on) true else null)
+            .addOnFailureListener { onFailed() }
+    }
+
+    /** Pin / unpin for me only (this phone). */
+    fun setPinnedForMe(id: String, on: Boolean) {
+        localPins = if (on) ChatPinsLocal.add(context, uid, channelId, listOf(id))
+        else ChatPinsLocal.remove(context, uid, channelId, listOf(id))
+    }
+
     /**
      * Sends a picture or a video picked from the gallery. It keeps uploading even if the chat is closed.
      * [onFailed] runs on the main thread: tooBig = a video over the limit (ChatMedia.MAX_VIDEO), otherwise a network / server error.
      */
-    fun sendMedia(uri: Uri, onFailed: (tooBig: Boolean) -> Unit) {
+    fun sendMedia(uri: Uri, reply: ReplyRef? = null, onFailed: (tooBig: Boolean) -> Unit) {
         if (uploading != null) return
         uploading = 0f
         val app = context.applicationContext
         val name = senderName().trim().take(24).ifBlank { "?" }
         ChatMedia.scope.launch {
-            val r = ChatMedia.send(app, channelId, channelName, uid, name, uri) { uploading = it }
+            val r = ChatMedia.send(app, channelId, channelName, uid, name, uri, reply) { uploading = it }
             withContext(Dispatchers.Main) {
                 uploading = null
                 if (r != ChatMedia.Result.OK) onFailed(r == ChatMedia.Result.TOO_BIG)
@@ -431,10 +504,10 @@ class ChatState(
      * in ONE database write, so the other people get them at once and the chat shows them as a single album bubble.
      * One file = a normal picture / video message. [onFailed] runs on the main thread (tooBig = a video over the limit).
      */
-    fun sendAlbum(uris: List<Uri>, onFailed: (tooBig: Boolean) -> Unit) {
+    fun sendAlbum(uris: List<Uri>, reply: ReplyRef? = null, onFailed: (tooBig: Boolean) -> Unit) {
         if (uris.isEmpty()) return
         if (uris.size == 1) {
-            sendMedia(uris[0], onFailed)
+            sendMedia(uris[0], reply, onFailed)
             return
         }
         if (uploading != null) return
@@ -443,7 +516,7 @@ class ChatState(
         val name = senderName().trim().take(24).ifBlank { "?" }
         val list = uris.take(ChatMedia.MAX_ALBUM)
         ChatMedia.scope.launch {
-            val r = ChatMedia.sendAlbum(app, channelId, channelName, uid, name, list) { uploading = it }
+            val r = ChatMedia.sendAlbum(app, channelId, channelName, uid, name, list, reply) { uploading = it }
             withContext(Dispatchers.Main) {
                 uploading = null
                 if (r != ChatMedia.Result.OK) onFailed(r == ChatMedia.Result.TOO_BIG)
@@ -470,7 +543,10 @@ class ChatState(
             durMs = (s.child("dur").value as? Number)?.toLong() ?: 0L,
             group = (s.child("group").value as? String)?.takeIf { it.isNotBlank() },
             gi = (s.child("gi").value as? Number)?.toInt() ?: 0,
-            gn = (s.child("gn").value as? Number)?.toInt() ?: 1
+            gn = (s.child("gn").value as? Number)?.toInt() ?: 1,
+            replyId = (s.child("replyId").value as? String)?.takeIf { it.isNotBlank() },
+            replyName = s.child("replyName").value as? String,
+            replyText = s.child("replyText").value as? String
         )
     }
 
