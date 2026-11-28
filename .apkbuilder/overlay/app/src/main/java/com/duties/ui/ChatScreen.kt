@@ -492,20 +492,14 @@ private fun ChatContent(
         }
 
         // ---------------- top: settings, name bar (photo + name), back
-        // back + name bar + settings are ONE piece of sticky liquid glass (StickyGlassGroup)
-        StickyGlassGroup(
-            backdrop = chatBd,
-            tint = StickyWhite,
-            modifier = Modifier
+        Row(
+            Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .onSizeChanged { topPx = it.height }
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp)
-                .graphicsLayer { alpha = seg(reveal(), 0.1f, 0.8f) }
-        ) {
-        Row(
-            Modifier.fillMaxWidth(),
+                .graphicsLayer { alpha = seg(reveal(), 0.1f, 0.8f) },
             verticalAlignment = Alignment.CenterVertically
         ) {
             // first child = the right end (the app is right-to-left): back
@@ -551,7 +545,6 @@ private fun ChatContent(
                 horizontalPadding = 0.dp,
                 onClick = { }
             ) { GlyphIcon(R.drawable.ic_settings, WhiteButtonInk, 22.dp) }
-        }
         }
 
         // ---------------- bottom: writing bar (opens the keyboard) + send

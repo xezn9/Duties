@@ -432,14 +432,8 @@ private fun PickerContent(
                 .onSizeChanged { topPx = it.height }
                 .statusBarsPadding()
         ) {
-            // close + title are ONE piece of sticky liquid glass (StickyGlassGroup)
-            StickyGlassGroup(
-                backdrop = bd,
-                tint = StickyWhite,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 WhiteLiquidButton(
@@ -463,7 +457,6 @@ private fun PickerContent(
                         style = TextStyle(color = WhiteButtonInk, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     )
                 }
-            }
             }
             if (access && all != null) {
                 val chips = buildList {
