@@ -8,9 +8,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +51,10 @@ import androidx.compose.ui.graphics.lerp as colorLerp
 
 private val SLOT = 40.dp
 
+/** Speed / bounce of the move (the whole animation is driven by one spring). */
+private const val MERGE_STIFFNESS = 140f
+private const val MERGE_DAMPING = 0.70f
+
 /** 0 -> 1 -> 0 while [f] goes 0 -> 1: the "middle of the move" curve that drives the bulge / gulp / tint / blur. */
 private fun mid(f: Float): Float = sin(PI.toFloat() * f.coerceIn(0f, 1f))
 
@@ -68,10 +72,11 @@ internal fun AttachMicPill(
     attach: @Composable () -> Unit
 ) {
     // 1 = both buttons, 0 = only the clip button. Under-damped spring: it goes past the target and comes back,
-    // like the edit button of the video (about 8% overshoot, settles in ~0.4 s).
+    // like the edit button of the video (a few % overshoot). Soft stiffness = a slower, smoother move (~0.6 s).
+    // To make it faster raise MERGE_STIFFNESS (e.g. 220), slower: lower it (e.g. 100); MERGE_DAMPING < 1 = bouncier.
     val frac by animateFloatAsState(
         targetValue = if (micOn) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.60f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = MERGE_DAMPING, stiffness = MERGE_STIFFNESS),
         label = "micMerge"
     )
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -102,12 +107,13 @@ internal fun AttachMicPill(
             .background(fill, CircleShape)
             .border(0.8.dp, ring, CircleShape)
     ) {
-        // the row is always two slots wide; the pill is only a window on it (the clip button is at the END and stays put)
+        // the row is always two slots wide; the pill is only a window on it (the clip button is at the END and stays put).
+        // wrapContentWidth(End, unbounded) pins the row to the end edge even when the pill is narrower than the row.
+        // (requiredWidth does NOT: it centres the row in the pill, so the clip button slid half out of the circle.)
         Row(
             Modifier
-                .requiredWidth(SLOT * 2)
                 .fillMaxHeight()
-                .align(Alignment.CenterEnd)
+                .wrapContentWidth(Alignment.End, unbounded = true)
         ) {
             // ---- the mic: it blurs and shrinks into the clip button when it goes, sharpens and grows when it comes back
             Box(

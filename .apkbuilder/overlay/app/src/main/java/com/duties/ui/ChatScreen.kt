@@ -96,6 +96,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.translate
 import kotlin.math.PI
@@ -418,6 +419,7 @@ private fun ChatContent(
     // requestFocus() alone does nothing when the field still has the focus after the keyboard was closed (Back button),
     // so the keyboard is also asked for explicitly, one moment later (after the reply strip is composed).
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
     val kbScope = rememberCoroutineScope()
     val openKeyboard: () -> Unit = {
         kbScope.launch {
@@ -704,7 +706,16 @@ private fun ChatContent(
                 modifier = Modifier.size(BAR_BUTTON),
                 horizontalPadding = 0.dp,
                 onClick = { }
-            ) { GlyphIcon(R.drawable.ic_settings, LiquidInk, 22.dp) }
+            ) {
+                // the two-gears picture (res/drawable-nodpi/ic_settings_gear.png: white gears on a transparent background).
+                // Dark: shown as it is. Light: tinted with the ink colour so it stays visible on the white button.
+                Image(
+                    painter = painterResource(R.drawable.ic_settings_gear),
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    colorFilter = if (dark) null else ColorFilter.tint(LiquidInk)
+                )
+            }
         }
         // pinned messages: one = a tap goes to it, several = a tap opens the list to choose from
         if (pinnedMsgs.isNotEmpty()) {
@@ -847,7 +858,12 @@ private fun ChatContent(
                                         .size(40.dp)
                                         .pointerInput(up == null) {
                                             detectTapGestures(onTap = {
-                                                if (up == null) showPicker = true
+                                                if (up == null) {
+                                                    // the keyboard closes by itself when the pictures / videos picker opens
+                                                    keyboardController?.hide()
+                                                    focusManager.clearFocus()
+                                                    showPicker = true
+                                                }
                                             })
                                         },
                                     contentAlignment = Alignment.Center
