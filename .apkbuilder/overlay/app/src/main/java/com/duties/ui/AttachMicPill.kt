@@ -1,7 +1,10 @@
 package com.duties.ui
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -13,53 +16,70 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
-import kotlin.math.PI
-import kotlin.math.sin
-import androidx.compose.ui.graphics.lerp as colorLerp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /*
  * AttachMicPill.kt — the clip button (picture / video) and the mic button of the writing bar as ONE button on ONE card.
  *
  * Nothing typed:  [ mic | clip ]   a pill with both buttons.
- * A letter typed: [ clip ]         the mic melts INTO the clip button and becomes part of it (the pill shrinks to a circle).
- * The letter deleted: the mic comes back out of the clip button and the pill grows again.
+ * A letter typed: [ clip ]         the mic goes and the pill shrinks to a circle.
+ * The letter deleted: the pill grows again and the mic comes back.
  *
- * This is a second copy of the motion of the "Edit" button of the reference video (the "تحرير" pill <-> the round tick
- * button). What that motion is made of, frame by frame, and where it is here:
+ * The motion is the UPDATED, frame-by-frame copy of the "Edit" <-> "Done" button (EditDoneToolbar.kt). Every number
+ * below (springs, delays, durations, peak scale, blur, colours) is taken from that file WITHOUT any change.
+ * Mapping: "تحرير" pill = the wide pill with the mic, the round tick button = the circle with the clip.
  *
- *   1. WIDTH   the card changes its width with a bouncy spring: it overshoots the final width by a few percent and
- *              settles (the pill is wider than "تحرير" for a moment, the circle is a little smaller than the tick button).
- *   2. BULGE   while it is moving the card is also a bit TALLER (soft, jelly-like): the height swells at the middle of
- *              the move and goes back at the end.
- *   3. BLUR    the content is never swapped hard: what goes blurs out while it shrinks and fades, what comes sharpens
- *              out of a blur. The content that stays is blurred and dimmed for a moment too, and gulps once.
- *   4. TINT    in the middle of the move the card takes a muddy mix colour (pink -> maroon -> dark in the video);
- *              here the card is tinted with the app colour and it goes back to normal at the end.
+ *  - WIDTH   spring (zeta 0.6, stiffness 400): overshoots the target a little and settles.
+ *  - PULSE   scale goes linearly to x1.19 in 100 ms, then spring (zeta 0.6, stiffness 200, start velocity 0) back to 1.
+ *  - COLOUR  after 30 ms, spring (zeta 1, stiffness 625) between the pill colour and the app colour.
+ *  - CONTENT the mic that leaves fades in 40 ms (after 10 ms) with a blur; the one that comes in appears after 160 ms
+ *            over 60 ms and sharpens out of the blur.
+ *  - PRESS   while a finger is down the colour opens a little (90 ms in, spring zeta 1 / stiffness 500 out).
+ *
+ * The neighbour button + liquid neck of the video are not here: the writing bar has no button next to the pill
+ * (the text field simply gives the room, it is the "neighbour" that moves aside).
  */
 
 private val SLOT = 40.dp
 
-/** Speed / bounce of the move (the whole animation is driven by one spring). */
-private const val MERGE_STIFFNESS = 140f
-private const val MERGE_DAMPING = 0.70f
+// ---- numbers of EditDoneToolbar.kt (unchanged) ----
+private const val EDIT_BLUR_PX = 9f          // max blur while the content is swapped (px on a 1080 wide screen)
+private const val EDIT_PEAK_SCALE = 1.19f
 
-/** 0 -> 1 -> 0 while [f] goes 0 -> 1: the "middle of the move" curve that drives the bulge / gulp / tint / blur. */
-private fun mid(f: Float): Float = sin(PI.toFloat() * f.coerceIn(0f, 1f))
+/** true = the pill takes the app colour when it is the circle (like the pink tick button of the video). */
+private const val EDIT_ACCENT_WHEN_CIRCLE = true
+
+/** Linear mix in sRGB (the video's way; the ready lerp mixes in Oklab). */
+private fun mixSrgb(a: Color, b: Color, f: Float): Color = Color(
+    red = a.red + (b.red - a.red) * f,
+    green = a.green + (b.green - a.green) * f,
+    blue = a.blue + (b.blue - a.blue) * f,
+    alpha = a.alpha + (b.alpha - a.alpha) * f
+)
 
 /**
- * [micOn] = the mic is separate (true) or merged into the clip button (false).
+ * [micOn] = the mic is separate (true) or gone, the pill is only the clip button (false).
  * [mic] stays composed while it moves (and while [micOn] is true), so the hold gesture of the mic is never cut.
  * The pill grows from the clip button toward the start side: the clip button does not move.
  */
@@ -71,15 +91,59 @@ internal fun AttachMicPill(
     mic: @Composable () -> Unit,
     attach: @Composable () -> Unit
 ) {
-    // 1 = both buttons, 0 = only the clip button. Under-damped spring: it goes past the target and comes back,
-    // like the edit button of the video (a few % overshoot). Soft stiffness = a slower, smoother move (~0.6 s).
-    // To make it faster raise MERGE_STIFFNESS (e.g. 220), slower: lower it (e.g. 100); MERGE_DAMPING < 1 = bouncier.
-    val frac by animateFloatAsState(
-        targetValue = if (micOn) 1f else 0f,
-        animationSpec = spring(dampingRatio = MERGE_DAMPING, stiffness = MERGE_STIFFNESS),
-        label = "micMerge"
-    )
-    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val density = LocalDensity.current
+    val u = LocalConfiguration.current.screenWidthDp * density.density / 1080f   // 1 on a 1080 wide screen
+
+    // animated values (like EditDoneToolbar: isEditing = !micOn)
+    val wide = remember { Animatable(if (micOn) 1f else 0f) }          // 1 = pill with both buttons .. 0 = circle
+    val scale = remember { Animatable(1f) }
+    val tint = remember { Animatable(if (micOn) 0f else 1f) }          // 0 = pill colour .. 1 = app colour
+    val micAlpha = remember { Animatable(if (micOn) 1f else 0f) }
+    val press = remember { Animatable(0f) }
+
+    var pressed by remember { mutableStateOf(false) }
+    val started = remember { booleanArrayOf(false) }
+
+    // press effect (opens the colour a little)
+    LaunchedEffect(pressed) {
+        if (pressed) press.animateTo(1f, tween(durationMillis = 90, easing = LinearOutSlowInEasing))
+        else press.animateTo(0f, spring(dampingRatio = 1f, stiffness = 500f))
+    }
+
+    // the main animation when it toggles (it does not run on the first show)
+    LaunchedEffect(micOn) {
+        if (!started[0]) {
+            started[0] = true
+            return@LaunchedEffect
+        }
+        coroutineScope {
+            launch {
+                wide.animateTo(
+                    if (micOn) 1f else 0f,
+                    spring(dampingRatio = 0.6f, stiffness = 400f)
+                )
+            }
+            launch {
+                scale.animateTo(EDIT_PEAK_SCALE, tween(durationMillis = 100, easing = LinearEasing))
+                scale.animateTo(1f, spring(dampingRatio = 0.6f, stiffness = 200f), initialVelocity = 0f)
+            }
+            launch {
+                delay(30)
+                tint.animateTo(
+                    if (micOn) 0f else 1f,
+                    spring(dampingRatio = 1f, stiffness = 625f)
+                )
+            }
+            launch {
+                if (micOn) {
+                    micAlpha.animateTo(1f, tween(durationMillis = 60, delayMillis = 160, easing = LinearEasing))
+                } else {
+                    micAlpha.animateTo(0f, tween(durationMillis = 40, delayMillis = 10, easing = LinearEasing))
+                }
+            }
+        }
+    }
+
     val ios = AppStyle.ios27
     val accent = AppAccent.pick(Color(0xFFFF9A2E))
     val baseFill = when {
@@ -91,63 +155,62 @@ internal fun AttachMicPill(
         ios -> AppStyle.buttonRing(dark)
         else -> Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.50f), Color.White.copy(alpha = 0.08f)))
     }
-    // the card takes a little of the app colour in the middle of the move and gives it back at the end
-    val fill = colorLerp(baseFill, accent.copy(alpha = if (dark) 0.55f else 0.35f), 0.22f * mid(frac))
-    val width = lerp(SLOT, SLOT * 2, frac).coerceAtLeast(SLOT * 0.85f)
+    val circleFill = if (EDIT_ACCENT_WHEN_CIRCLE) accent.copy(alpha = if (dark) 0.85f else 0.75f) else baseFill
+    val fill = mixSrgb(circleFill, baseFill, 1f - tint.value)
+    val width = lerp(SLOT, SLOT * 2, wide.value).coerceAtLeast(SLOT * 0.85f)
 
     Box(
         modifier
             .width(width)
             .height(SLOT)
+            // watches the finger without taking it: the mic hold and the clip tap work as before
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val ev = awaitPointerEvent(PointerEventPass.Initial)
+                        pressed = ev.changes.any { it.pressed }
+                    }
+                }
+            }
             .graphicsLayer {
-                // the jelly bulge: taller in the middle of the move (and a hair narrower in its content, see below)
-                scaleY = 1f + 0.10f * mid(frac)
+                scaleX = scale.value
+                scaleY = scale.value
             }
             .clip(CircleShape)
             .background(fill, CircleShape)
+            .drawBehind {
+                // the colour opens a little while pressed
+                if (press.value > 0f) {
+                    drawRect(
+                        if (dark) Color.White.copy(alpha = 0.18f * press.value)
+                        else Color.Black.copy(alpha = 0.07f * press.value)
+                    )
+                }
+            }
             .border(0.8.dp, ring, CircleShape)
     ) {
         // the row is always two slots wide; the pill is only a window on it (the clip button is at the END and stays put).
         // wrapContentWidth(End, unbounded) pins the row to the end edge even when the pill is narrower than the row.
-        // (requiredWidth does NOT: it centres the row in the pill, so the clip button slid half out of the circle.)
         Row(
             Modifier
                 .fillMaxHeight()
                 .wrapContentWidth(Alignment.End, unbounded = true)
         ) {
-            // ---- the mic: it blurs and shrinks into the clip button when it goes, sharpens and grows when it comes back
+            // ---- the mic: fades with a blur (alpha + blur only, like the text of the video)
             Box(
                 Modifier
                     .size(SLOT)
                     .graphicsLayer {
-                        val f = frac.coerceIn(0f, 1f)
-                        val shown = seg(f, 0.25f, 0.95f)
-                        alpha = shown
-                        val k = 0.40f + 0.60f * shown
-                        // keep the icon round while the card bulges (cancel the vertical swell of the card)
-                        scaleX = k
-                        scaleY = k / (1f + 0.10f * mid(frac))
-                        // it comes out of / goes into the clip button: a shift toward it
-                        translationX = (1f - shown) * 16.dp.toPx() * (if (rtl) 1f else -1f)
-                        // heavy blur at the start of the move, gone when it is fully there
-                        renderEffect = blurEffect(14.dp.toPx() * (1f - seg(f, 0.10f, 0.90f)))
+                        alpha = micAlpha.value
+                        renderEffect = blurEffect(EDIT_BLUR_PX * u * (1f - micAlpha.value))
                     },
                 contentAlignment = Alignment.Center
             ) {
-                if (micOn || frac > 0.01f) mic()
+                if (micOn || micAlpha.value > 0.01f) mic()
             }
-            // ---- the clip button: it gulps once, and is blurred + dimmed for a moment (like "تحرير" in the video)
+            // ---- the clip button
             Box(
-                Modifier
-                    .size(SLOT)
-                    .graphicsLayer {
-                        val m = mid(frac)
-                        val g = 1f + 0.12f * m
-                        scaleX = g
-                        scaleY = g / (1f + 0.10f * m)
-                        alpha = 1f - 0.30f * m
-                        renderEffect = blurEffect(4.dp.toPx() * m)
-                    },
+                Modifier.size(SLOT),
                 contentAlignment = Alignment.Center
             ) { attach() }
         }
