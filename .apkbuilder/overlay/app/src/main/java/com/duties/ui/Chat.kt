@@ -26,7 +26,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   chats/{channelId}/admins/{uid}        = true   (supervisors: they can write, like the owner)
  *   chats/{channelId}/adminPerms/{uid}    = { ban, kick, edit }  (what each supervisor may do, set by the owner)
  *   chats/{channelId}/banned/{uid}        = true   (banned: nobody can add him to "members" until the ban is lifted)
- *   chats/{channelId}/messages/{pushId}   = { uid, name, text, createdAt }  (+ kind, w, h, thumb, chunks, size, dur for a picture / video)
+ *   chats/{channelId}/messages/{pushId}   = { uid, name, text, createdAt }  (+ kind, w, h, thumb, chunks, size, dur for a picture / video;
+ *                                           + group, gi, gn when it is one of the files of an ALBUM sent together)
  *   chatMedia/{channelId}/{pushId}/{0..n} = the pieces of the picture / video file (base64), see ChatMedia.kt
  *   chats/{channelId}/requests/{uid}      = { name, username, createdAt }  (a request to join a PRIVATE channel, see JoinRequests.kt:
  *                                           only the owner and the supervisors can read it, only the owner accepts / rejects it)
@@ -49,7 +50,11 @@ class ChatMessage(
     val thumb: String? = null,          // small preview, base64 JPEG
     val chunks: Int = 0,                // pieces of the file in chatMedia/{channel}/{message}
     val size: Long = 0,
-    val durMs: Long = 0
+    val durMs: Long = 0,
+    // album: pictures / videos sent together share one [group]; [gi] = place inside it, [gn] = how many (see ChatMedia.sendAlbum)
+    val group: String? = null,
+    val gi: Int = 0,
+    val gn: Int = 1
 )
 
 /**
@@ -376,6 +381,31 @@ class ChatState(
         }
     }
 
+    /**
+     * Sends several pictures / videos TOGETHER: they are uploaded one after the other, then all their messages are written
+     * in ONE database write, so the other people get them at once and the chat shows them as a single album bubble.
+     * One file = a normal picture / video message. [onFailed] runs on the main thread (tooBig = a video over the limit).
+     */
+    fun sendAlbum(uris: List<Uri>, onFailed: (tooBig: Boolean) -> Unit) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1) {
+            sendMedia(uris[0], onFailed)
+            return
+        }
+        if (uploading != null) return
+        uploading = 0f
+        val app = context.applicationContext
+        val name = senderName().trim().take(24).ifBlank { "?" }
+        val list = uris.take(ChatMedia.MAX_ALBUM)
+        ChatMedia.scope.launch {
+            val r = ChatMedia.sendAlbum(app, channelId, channelName, uid, name, list) { uploading = it }
+            withContext(Dispatchers.Main) {
+                uploading = null
+                if (r != ChatMedia.Result.OK) onFailed(r == ChatMedia.Result.TOO_BIG)
+            }
+        }
+    }
+
     private fun toMessage(s: DataSnapshot): ChatMessage? {
         val id = s.key ?: return null
         val sender = s.child("uid").value as? String ?: return null
@@ -392,7 +422,10 @@ class ChatState(
             thumb = s.child("thumb").value as? String,
             chunks = (s.child("chunks").value as? Number)?.toInt() ?: 0,
             size = (s.child("size").value as? Number)?.toLong() ?: 0L,
-            durMs = (s.child("dur").value as? Number)?.toLong() ?: 0L
+            durMs = (s.child("dur").value as? Number)?.toLong() ?: 0L,
+            group = (s.child("group").value as? String)?.takeIf { it.isNotBlank() },
+            gi = (s.child("gi").value as? Number)?.toInt() ?: 0,
+            gn = (s.child("gn").value as? Number)?.toInt() ?: 1
         )
     }
 

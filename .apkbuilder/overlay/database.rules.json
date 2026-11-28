@@ -252,6 +252,16 @@
             "dur": {
               ".validate": "newData.isNumber() && newData.val() >= 0"
             },
+            // album: the files sent together share "group" (an id), "gi" = their place, "gn" = how many files
+            "group": {
+              ".validate": "newData.isString() && newData.val().length <= 40"
+            },
+            "gi": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 19"
+            },
+            "gn": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 20"
+            },
             "$other": {
               ".validate": false
             }

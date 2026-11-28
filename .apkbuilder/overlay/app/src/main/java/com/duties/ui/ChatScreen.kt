@@ -336,13 +336,17 @@ private fun ChatContent(
     // pictures / videos: the clip button in the writing bar opens the gallery, the file is sent as soon as it is picked
     val mediaTooBigText = stringResource(R.string.chat_media_too_big)
     val mediaLoadFailedText = stringResource(R.string.chat_media_load_failed)
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            chat.sendMedia(uri) { tooBig ->
-                Toast.makeText(context, if (tooBig) mediaTooBigText else failText, Toast.LENGTH_LONG).show()
-            }
+    // the clip button opens OUR gallery (MediaPicker.kt): several files can be picked and they go out as one album.
+    // The system picker is only the fallback when the person does not give the app access to his pictures.
+    var showPicker by remember { mutableStateOf(false) }
+    val sendPicked: (List<android.net.Uri>) -> Unit = { uris ->
+        chat.sendAlbum(uris) { tooBig ->
+            Toast.makeText(context, if (tooBig) mediaTooBigText else failText, Toast.LENGTH_LONG).show()
         }
     }
+    val systemPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickMultipleVisualMedia(ChatMedia.MAX_ALBUM)
+    ) { uris -> if (uris.isNotEmpty()) sendPicked(uris) }
     // opening a picture / video from a bubble (the viewers are drawn over the whole chat, at the end of this function)
     val mediaScope = rememberCoroutineScope()
     var viewImage by remember { mutableStateOf<ViewedImage?>(null) }
@@ -377,7 +381,8 @@ private fun ChatContent(
             val msgs = chat.messages
             // the profile (bio, @username, banner) of everyone in this chat loads now, so it is ready when a photo is tapped
             LaunchedEffect(msgs.size) { msgs.map { it.uid }.distinct().forEach { UserProfiles.request(context, it) } }
-            val reversed = remember(msgs) { msgs.asReversed() }
+            // files sent together (same album) are one item of the list: one bubble
+            val reversed = remember(msgs) { groupAlbums(msgs).asReversed() }
             val last = msgs.lastOrNull()
             // messages that were there when the chat opened do not animate; the ones that arrive later do
             val known = remember { HashSet<String>() }
@@ -444,15 +449,17 @@ private fun ChatContent(
                         }
                     )
                 }
-                itemsIndexed(reversed, key = { _, m -> m.id }) { i, m ->
-                    val olderSame = i + 1 < reversed.size && reversed[i + 1].uid == m.uid
-                    val newerSame = i > 0 && reversed[i - 1].uid == m.uid
+                itemsIndexed(reversed, key = { _, ci -> ci.id }) { i, item ->
+                    val m = item.first
+                    val olderSame = i + 1 < reversed.size && reversed[i + 1].first.uid == m.uid
+                    val newerSame = i > 0 && reversed[i - 1].first.uid == m.uid
                     val isNew = remember(m.id) { baselineDone && m.id !in known }
                     LaunchedEffect(m.id) { known.add(m.id) }
                     // how far the photo has to fall: from the previous message of the same person down to this one
                     val dropPx = if (olderSame) (heights[reversed[i + 1].id] ?: 0) + with(density) { 3.dp.toPx() } else 0f
                     MessageBubble(
                         m = m,
+                        album = item.msgs.takeIf { it.size > 1 },
                         mine = m.uid == uid,
                         showName = false,                       // the sender's name is not shown (only his photo)
                         topGap = !olderSame,
@@ -635,9 +642,7 @@ private fun ChatContent(
                                 .size(40.dp)
                                 .pointerInput(up == null) {
                                     detectTapGestures(onTap = {
-                                        if (up == null) {
-                                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
-                                        }
+                                        if (up == null) showPicker = true
                                     })
                                 },
                             contentAlignment = Alignment.Center
@@ -685,6 +690,21 @@ private fun ChatContent(
             }
         }
 
+        // ---------------- the in-app gallery (slides up over the chat)
+        MediaPickerHost(
+            visible = showPicker,
+            dark = dark,
+            onDismiss = { showPicker = false },
+            onSend = { uris ->
+                showPicker = false
+                sendPicked(uris)
+            },
+            onUseSystemPicker = {
+                showPicker = false
+                systemPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            }
+        )
+
         // ---------------- full screen picture / video (over everything in the chat)
         ImageViewerHost(viewImage) {
             viewImage = null
@@ -706,6 +726,7 @@ private val NAME_COLORS = listOf(
 @Composable
 private fun MessageBubble(
     m: ChatMessage,
+    album: List<ChatMessage>?,
     mine: Boolean,
     showName: Boolean,
     topGap: Boolean,
@@ -797,7 +818,9 @@ private fun MessageBubble(
                         .background(Color.White, shape)
                         .padding(if (isMedia) PaddingValues(4.dp) else PaddingValues(horizontal = 14.dp, vertical = 8.dp))
                 ) {
-                    if (isMedia) {
+                    if (album != null) {
+                        AlbumThumbs(album) { onOpenMedia(it) }
+                    } else if (isMedia) {
                         MediaThumb(m) { onOpenMedia(m) }
                     } else {
                         BasicText(
@@ -876,4 +899,30 @@ private fun ChatBackground(dark: Boolean, modifier: Modifier = Modifier) {
         val r = size.maxDimension * 0.55f
         drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), center = c, radius = r), radius = r, center = c)
     }
+}
+
+/** One entry of the chat list: a normal message, or the files of one album (sent together) in their order. */
+internal class ChatItem(val msgs: List<ChatMessage>) {
+    val first: ChatMessage get() = msgs.first()
+    val id: String get() = msgs.first().id
+}
+
+/** Puts the messages that belong to the same album (same sender + same group id, next to each other) into one item. */
+internal fun groupAlbums(list: List<ChatMessage>): List<ChatItem> {
+    val out = ArrayList<ChatItem>(list.size)
+    var i = 0
+    while (i < list.size) {
+        val m = list[i]
+        val g = m.group
+        if (g == null || m.kind == null) {
+            out.add(ChatItem(listOf(m)))
+            i++
+            continue
+        }
+        var j = i + 1
+        while (j < list.size && list[j].group == g && list[j].uid == m.uid) j++
+        out.add(ChatItem(list.subList(i, j).sortedBy { it.gi }))
+        i = j
+    }
+    return out
 }
