@@ -346,16 +346,9 @@ internal fun HomeSearchButton(
                 (morph.phase == Phase.Closing && c >= BTN_GONE_AT && c < 0.11f)
         }
     }
-    // iOS 27 style: no morph at all. While the menu is open the icon of the button is the iOS "back" chevron
-    // (a quick cross-fade, no turning); the card hangs below the button and closes with it.
-    val ios = AppStyle.ios27
     val t by animateFloatAsState(
-        if (ios) (if (open) 1f else 0f) else iconTarget,
-        when {
-            ios -> spring(dampingRatio = 0.85f, stiffness = 700f)
-            iconHidden -> snap()
-            else -> spring(dampingRatio = 0.62f, stiffness = 320f)
-        },
+        iconTarget,
+        if (iconHidden) snap() else spring(dampingRatio = 0.62f, stiffness = 320f),
         label = "searchIconMorph"
     )
 
@@ -399,7 +392,7 @@ internal fun HomeSearchButton(
                     icon, menuInk(dark), 22.dp,
                     Modifier.graphicsLayer {
                         val k = t.coerceIn(0f, 1f)
-                        rotationZ = if (ios) 0f else t * 90f
+                        rotationZ = t * 90f
                         alpha = 1f - k
                         scaleX = 1f - 0.5f * k
                         scaleY = 1f - 0.5f * k
@@ -409,7 +402,7 @@ internal fun HomeSearchButton(
                     R.drawable.ic_close, menuInk(dark), 22.dp,
                     Modifier.graphicsLayer {
                         val k = t.coerceIn(0f, 1f)
-                        rotationZ = if (ios) 0f else (t - 1f) * 90f
+                        rotationZ = (t - 1f) * 90f
                         alpha = k
                         scaleX = 0.5f + 0.5f * k
                         scaleY = 0.5f + 0.5f * k
@@ -437,109 +430,10 @@ internal fun HomeSearchPanel(
     modifier: Modifier = Modifier,
     onDismiss: () -> Unit = {}
 ) {
-    // iOS 27 style: a flat card that grows out of the button with one quick spring (see IosMenu.kt). The gooey morph
-    // clock is never started, so the button stays a normal button.
-    if (AppStyle.ios27) {
-        IosPopover(
-            visible = visible,
-            dark = dark,
-            anchor = morph.buttonBounds,
-            anchorOnRight = true,
-            onDismiss = onDismiss,
-            modifier = modifier,
-            maxHeight = 440.dp,
-            fixedHeight = true,
-            avoidKeyboard = true
-        ) { IosSearchBody(visible, dark, backdrop, onSearch, myChannelIds, onJoin) }
-        return
-    }
     LaunchedEffect(visible) { morph.run(visible) }
     if (morph.phase != Phase.Closed) {
         SearchContent(visible, dark, backdrop, morph, onSearch, myChannelIds, onJoin, onDismiss, modifier)
     }
-}
-
-/** The inside of the iOS search card: the search while typing (same logic as [SearchContent]) in a [SearchCard]. */
-@Composable
-private fun IosSearchBody(
-    visible: Boolean,
-    dark: Boolean,
-    backdrop: Backdrop,
-    onSearch: suspend (String) -> List<Channel>,
-    myChannelIds: Set<String>,
-    onJoin: suspend (Channel) -> Boolean
-) {
-    val scope = rememberCoroutineScope()
-    var joining by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var justJoined by remember { mutableStateOf<Set<String>>(emptySet()) }
-    val textColor = if (dark) Color.White else Color(0xFF101114)
-    val subColor = AppStyle.secondaryText(dark)
-    val focus = LocalFocusManager.current
-    val fr = remember { FocusRequester() }
-
-    var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Channel>?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-
-    // the keyboard comes up right after the card has landed and goes away with the close
-    LaunchedEffect(visible) {
-        if (visible) {
-            delay(230)
-            runCatching { fr.requestFocus() }
-        } else {
-            focus.clearFocus()
-        }
-    }
-    LaunchedEffect(query) {
-        val q = query.trim().removePrefix("@")
-        if (q.length < 2) {
-            results = null
-            loading = false
-            failed = false
-            return@LaunchedEffect
-        }
-        loading = true
-        delay(400)
-        try {
-            results = onSearch(q)
-            failed = false
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failed = true
-        }
-        loading = false
-    }
-
-    val list = results
-    val message: Int? = when {
-        failed -> R.string.search_failed
-        list == null -> if (loading) R.string.search_loading else R.string.search_idle
-        list.isEmpty() -> if (loading) R.string.search_loading else R.string.search_none
-        else -> null
-    }
-    SearchCard(
-        dark = dark, backdrop = backdrop,
-        query = query, onQuery = { query = it },
-        textColor = textColor, subColor = subColor,
-        onSearchKey = { focus.clearFocus() },
-        fr = fr,
-        list = list, message = message,
-        joinedIds = myChannelIds, justJoined = justJoined, joining = joining,
-        bottomInset = 0.dp,
-        reserveButton = false,
-        onJoin = { ch ->
-            if (ch.id !in joining) {
-                joining = joining + ch.id
-                scope.launch {
-                    val ok = onJoin(ch)
-                    if (ok) justJoined = justJoined + ch.id
-                    joining = joining - ch.id
-                }
-            }
-        }
-    )
 }
 
 /**

@@ -202,18 +202,7 @@ private fun SettingsMain(dark: Boolean, onClose: () -> Unit, onTheme: (Rect?) ->
         // search button of Home: the card (permissions, battery, links) is born from it and the bell turns into the X.
         // The card grows at the place of the button (the button turns into it, like the original LiquidMenuMorph);
         // its outer edge and its top are the ones of the button, so it keeps the same margin as the page (16dp).
-        if (ios) {
-            // iOS 27: a flat card with a quick spring that hangs below the bell (see IosMenu.kt). The bell turns into
-            // the "back" chevron while it is open; a tap on it (or outside the card, or the back key) closes it.
-            IosPopover(
-                visible = notifOpen,
-                dark = dark,
-                anchor = notifMorph.buttonBounds,
-                anchorOnRight = false,
-                maxWidth = 350.dp,
-                onDismiss = { notifOpen = false }
-            ) { NotificationsCardIos(dark, notifAccess) }
-        } else MorphPanel(
+        MorphPanel(
             visible = notifOpen,
             dark = dark,
             morph = notifMorph,
@@ -223,7 +212,11 @@ private fun SettingsMain(dark: Boolean, onClose: () -> Unit, onTheme: (Rect?) ->
             // the card is sticky liquid glass: it refracts the WHOLE page (the rows below it too), like the dialog
             glass = screenBackdrop,
             onDismiss = { notifOpen = false }
-        ) { NotificationsCard(dark, notifAccess, onClose = { notifOpen = false }) }
+        ) {
+            // same morph in both styles; the iOS 27 style only changes what is inside the card
+            if (ios) NotificationsCardIos(dark, notifAccess, onClose = { notifOpen = false })
+            else NotificationsCard(dark, notifAccess, onClose = { notifOpen = false })
+        }
         HomeSearchButton(
             open = notifOpen,
             dark = dark,
@@ -234,7 +227,7 @@ private fun SettingsMain(dark: Boolean, onClose: () -> Unit, onTheme: (Rect?) ->
             icon = R.drawable.ic_notifications,
             mirrored = true,
             // like the original animation: the button itself turns into the card (it does not come back as an X)
-            inPlace = !ios,
+            inPlace = true,
             // this page is laid out right-to-left, so "end" is the left side (the close button is at the start = right)
             modifier = Modifier
                 .align(Alignment.TopEnd)

@@ -288,27 +288,41 @@ private fun PermRow(
 // =====================================================================================================================
 
 @Composable
-internal fun NotificationsCardIos(dark: Boolean, access: NotifAccessState) {
+internal fun NotificationsCardIos(dark: Boolean, access: NotifAccessState, onClose: () -> Unit) {
     val context = LocalContext.current
     val textColor = if (dark) Color.White else Color(0xFF101114)
     val subColor = AppStyle.secondaryText(dark)
     val groupColor = if (dark) Color(0xFF2C2C2E) else Color.White
     val sep = AppStyle.separator(dark)
 
-    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 16.dp)) {
-        BasicText(
-            stringResource(R.string.notifications_title),
-            style = TextStyle(color = textColor, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        )
-        Spacer(Modifier.height(2.dp))
-        BasicText(
-            stringResource(R.string.notif_panel_sub),
-            style = TextStyle(color = subColor, fontSize = 14.sp)
-        )
-        Spacer(Modifier.height(16.dp))
+    Column(Modifier.fillMaxSize()) {
+        // top row: [title] ... [back]. The card grows where the bell button was, so the 48dp slot at the end of this row
+        // is the place of that button (it is invisible but still there); the back button drawn here and the button both close the card.
+        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(start = 18.dp)) {
+                BasicText(
+                    stringResource(R.string.notifications_title),
+                    maxLines = 1,
+                    style = TextStyle(color = textColor, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                )
+                BasicText(
+                    stringResource(R.string.notif_panel_sub),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(color = subColor, fontSize = 12.sp)
+                )
+            }
+            Box(
+                Modifier.size(48.dp).padding(5.dp).clip(CircleShape).bounceClick(onClick = onClose)
+                    .background(AppStyle.button(dark)),
+                contentAlignment = Alignment.Center
+            ) { GlyphIcon(R.drawable.ic_close, textColor, 22.dp) }
+        }
+        Spacer(Modifier.height(14.dp))
         Column(
             Modifier
                 .fillMaxWidth()
+                .padding(start = CARD_INSET, end = CARD_INSET)
                 .clip(RoundedCornerShape(22.dp))
                 .background(groupColor)
         ) {
@@ -319,7 +333,7 @@ internal fun NotificationsCardIos(dark: Boolean, access: NotifAccessState) {
                 hint = stringResource(R.string.notif_perm_hint),
                 on = access.notif, dark = dark, textColor = textColor, subColor = subColor
             ) { NotifAccess.openNotificationSettings(context) }
-            Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(0.7.dp).background(sep))
+            Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(0.7.dp).background(sep))
             IosPermRow(
                 icon = R.drawable.ic_battery,
                 tint = Color(0xFF30D158),
@@ -327,7 +341,7 @@ internal fun NotificationsCardIos(dark: Boolean, access: NotifAccessState) {
                 hint = stringResource(R.string.notif_battery_hint),
                 on = access.battery, dark = dark, textColor = textColor, subColor = subColor
             ) { NotifAccess.openBatterySettings(context) }
-            Box(Modifier.fillMaxWidth().padding(start = 62.dp).height(0.7.dp).background(sep))
+            Box(Modifier.fillMaxWidth().padding(start = 54.dp).height(0.7.dp).background(sep))
             IosPermRow(
                 icon = R.drawable.ic_link,
                 tint = Color(0xFF0A84FF),
@@ -355,48 +369,48 @@ private fun IosPermRow(
         Modifier
             .fillMaxWidth()
             .bounceClick(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IosIconSquare(tint, 36.dp) { GlyphIcon(icon, Color.White, 21.dp) }
-        Spacer(Modifier.width(12.dp))
+        IosIconSquare(tint, 32.dp) { GlyphIcon(icon, Color.White, 19.dp) }
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             BasicText(
                 title,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = textColor, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                style = TextStyle(color = textColor, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
             )
             Spacer(Modifier.height(2.dp))
             BasicText(
                 hint,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(color = subColor, fontSize = 12.5.sp, lineHeight = 16.sp)
+                style = TextStyle(color = subColor, fontSize = 11.5.sp, lineHeight = 14.sp)
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         IosSwitch(on, dark)
     }
 }
 
-/** The iOS switch (51 x 31): green with the knob at the end when on, grey with the knob at the start when off. */
+/** The iOS switch (44 x 27, a bit smaller than iOS to fit the narrow card): green with the knob at the end when on, grey with the knob at the start when off. */
 @Composable
 internal fun IosSwitch(on: Boolean, dark: Boolean) {
     val track by animateColorAsState(
         if (on) (if (dark) Color(0xFF30D158) else Color(0xFF34C759)) else (if (dark) Color(0xFF48484A) else Color(0xFFE5E5EA)),
         tween(180), label = "iosSwitchTrack"
     )
-    val knobShift by animateDpAsState(if (on) 20.dp else 0.dp, spring(dampingRatio = 0.7f, stiffness = 700f), label = "iosSwitchKnob")
+    val knobShift by animateDpAsState(if (on) 17.dp else 0.dp, spring(dampingRatio = 0.7f, stiffness = 700f), label = "iosSwitchKnob")
     Box(
-        Modifier.width(51.dp).height(31.dp).clip(CircleShape).background(track),
+        Modifier.width(44.dp).height(27.dp).clip(CircleShape).background(track),
         contentAlignment = Alignment.CenterStart
     ) {
         Box(
             Modifier
                 .padding(2.dp)
                 .offset(x = knobShift)
-                .size(27.dp)
+                .size(23.dp)
                 .shadow(3.dp, CircleShape)
                 .background(Color.White, CircleShape)
         )

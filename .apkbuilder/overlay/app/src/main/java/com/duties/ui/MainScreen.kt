@@ -406,7 +406,7 @@ private fun TabPage(
     var searching by remember { mutableStateOf(false) }
     // clock of the liquid morph (search button -> search field), shared by the button and the search layer
     val searchMorph = remember { SearchMorph(slowdown = STICKY_MORPH_SLOWDOWN, openSlowdown = FAST_OPEN_SLOWDOWN) }
-    BackHandler(enabled = searching) { searching = false }
+    BackHandler(enabled = searching && LocalTabActive.current) { searching = false }
     // The title is drawn ABOVE the search layer (the card of the morph stays under "Home"), so it is composed after the
     // layer. It takes its place in the cascade first, and the page leaves room for it with a spacer of its height.
     val titleDelay = remember { cascade.take() }

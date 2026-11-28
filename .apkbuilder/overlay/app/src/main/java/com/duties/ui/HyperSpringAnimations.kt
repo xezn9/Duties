@@ -58,6 +58,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -338,10 +340,6 @@ internal class CircleAt(val c: Offset, val r: Float) : Shape {
 internal fun shaderOrNull(src: String): RuntimeShader? =
     if (Build.VERSION.SDK_INT >= 33) runCatching { RuntimeShader(src) }.getOrNull() else null
 
-/** iOS 27 tab change: length (ms) and curve (the iOS "ease out" that starts fast and lands softly). */
-private const val IOS_TAB_MS = 340
-private val IOS_TAB_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-
 /**
  * Shows page [selectedTab]. When it changes, the wave plays from [tabCenter] (the center of the
  * tapped tab button, in this host's coordinates).
@@ -356,6 +354,11 @@ fun TabRevealHost(
     firstRevealBase: Int = 200,
     page: @Composable (index: Int, revealBase: Int) -> Unit
 ) {
+    // iOS 27 style: the pages slide sideways like Telegram (see IosTabSlideHost); the wave is the liquid style's
+    if (AppStyle.ios27) {
+        IosTabSlideHost(selectedTab, modifier, firstRevealBase, page)
+        return
+    }
     var current by remember { mutableIntStateOf(selectedTab) }
     var old by remember { mutableStateOf<Int?>(null) }
     var switched by remember { mutableStateOf(false) }
@@ -365,23 +368,11 @@ fun TabRevealHost(
     val rim = remember { shaderOrNull(RIM_SHADER) }
     val push = remember { shaderOrNull(PUSH_SHADER) }
 
-    // iOS 27 style: no wave from the tapped tab. The old page melts away (fades, shrinks a little, blurs softly) while
-    // the new one comes in with a soft spring-like ease: a quick cross-dissolve like the tab bar of iOS.
-    val ios = AppStyle.ios27
-
     LaunchedEffect(selectedTab) {
         if (selectedTab == current) return@LaunchedEffect
         val c = tabCenter(selectedTab)
         progress.snapTo(0f)
         switched = true
-        if (ios) {
-            center = c ?: Offset.Zero
-            old = current
-            current = selectedTab
-            progress.animateTo(1f, tween(IOS_TAB_MS, easing = IOS_TAB_EASE))
-            old = null
-            return@LaunchedEffect
-        }
         if (c == null || hostSize == IntSize.Zero) {          // no wave: plain switch
             old = null
             current = selectedTab
@@ -406,26 +397,6 @@ fun TabRevealHost(
                         .graphicsLayer {
                             if (!animating) return@graphicsLayer
                             val t = progress.value
-                            if (ios) {
-                                if (isNew) {
-                                    alpha = ((t - 0.10f) / 0.90f).coerceIn(0f, 1f)
-                                    val s = 0.955f + 0.045f * t
-                                    scaleX = s
-                                    scaleY = s
-                                } else {
-                                    alpha = 1f - (t / 0.60f).coerceIn(0f, 1f)
-                                    val s = 1f - 0.035f * t
-                                    scaleX = s
-                                    scaleY = s
-                                    val b = 9.dp.toPx() * t
-                                    if (Build.VERSION.SDK_INT >= 31 && b >= 0.5f) {
-                                        renderEffect = android.graphics.RenderEffect
-                                            .createBlurEffect(b, b, android.graphics.Shader.TileMode.CLAMP)
-                                            .asComposeRenderEffect()
-                                    }
-                                }
-                                return@graphicsLayer
-                            }
                             val cx = center.x
                             val cy = center.y
                             val w = hostSize.width.toFloat().coerceAtLeast(1f)
@@ -488,7 +459,7 @@ fun TabRevealHost(
         }
 
         // The ring of light on the wave front: a wide soft halo and a thin line on top.
-        if (animating && !ios) {
+        if (animating) {
             Canvas(Modifier.fillMaxSize()) {
                 val t = progress.value
                 if (t >= 1f) return@Canvas
@@ -507,6 +478,81 @@ fun TabRevealHost(
                         ACCENT.copy(alpha = 200f / 255f * fade), radius = r, center = center,
                         style = Stroke(2.dp.toPx())
                     )
+                }
+            }
+        }
+    }
+}
+
+/** true while the page that is being composed is the tab that is shown (the other tabs are kept alive, out of sight). */
+internal val LocalTabActive = compositionLocalOf { true }
+
+private const val SLIDE_MS = 380
+private val SLIDE_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private const val TAB_COUNT = 3
+
+/**
+ * iOS 27 tab change, like Telegram: the pages slide sideways.
+ *  - to a tab with a HIGHER number (Home -> Create / Account, Create -> Account) the new page comes in from the LEFT
+ *    edge of the screen;
+ *  - to a LOWER one (Account -> Create / Home, Create -> Home) it comes in from the RIGHT edge.
+ * The old page is pushed the other way, only a part of the way (parallax) and dims a little.
+ *
+ * All the tabs stay composed (out of sight when they are not shown), so a page that slides in is already complete
+ * (its own entrance animations ran while it was hidden) and every tab keeps its state when you come back to it.
+ */
+@Composable
+private fun IosTabSlideHost(
+    selectedTab: Int,
+    modifier: Modifier,
+    firstRevealBase: Int,
+    page: @Composable (index: Int, revealBase: Int) -> Unit
+) {
+    var current by remember { mutableIntStateOf(selectedTab) }
+    var previous by remember { mutableIntStateOf(selectedTab) }
+    var dir by remember { mutableIntStateOf(1) }          // +1: the new page comes from the left, -1: from the right
+    var width by remember { mutableIntStateOf(0) }
+    val progress = remember { Animatable(1f) }            // 1 = settled
+
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == current) return@LaunchedEffect
+        previous = current
+        dir = if (selectedTab > current) 1 else -1
+        current = selectedTab
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(SLIDE_MS, easing = SLIDE_EASE))
+    }
+
+    Box(modifier.onSizeChanged { width = it.width }.clipToBounds()) {
+        for (idx in 0 until TAB_COUNT) {
+            key(idx) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (idx == current) 2f else if (idx == previous) 1f else 0f)
+                        .graphicsLayer {
+                            val t = progress.value
+                            val w = width.toFloat()
+                            val moving = t < 1f
+                            when {
+                                idx == current -> {
+                                    translationX = if (moving) -dir * w * (1f - t) else 0f
+                                }
+                                idx == previous && moving -> {
+                                    translationX = dir * w * 0.30f * t
+                                    alpha = 1f - 0.40f * t
+                                }
+                                else -> {
+                                    // not shown: far outside the screen (also out of reach of touches)
+                                    translationX = w * 3f
+                                    alpha = 0f
+                                }
+                            }
+                        }
+                ) {
+                    CompositionLocalProvider(LocalTabActive provides (idx == current)) {
+                        page(idx, firstRevealBase)
+                    }
                 }
             }
         }
