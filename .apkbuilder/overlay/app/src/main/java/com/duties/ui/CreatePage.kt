@@ -18,6 +18,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -71,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -355,6 +357,28 @@ fun CreatePage(
                 )
             }
 
+            // ---- iOS 27: a fixed bottom bar for the two buttons. The page scrolls ABOVE it: under the buttons there is only
+            // the page color (a short fade on top), so the text never shows through / behind "Back" and "Done".
+            if (showPages && AppStyle.ios27) {
+                val navB = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val fadeH = 28.dp
+                val totalH = navB + 108.dp + 54.dp + 14.dp + fadeH      // under the buttons + the tab bar space + the fade
+                val bg = AppStyle.bg(dark)
+                val fadeFrac = fadeH.value / totalH.value
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(totalH)
+                        .graphicsLayer { alpha = 1f - seg(fold.value, 0f, 0.5f) }
+                        .background(
+                            Brush.verticalGradient(0f to Color.Transparent, fadeFrac to bg, 1f to bg)
+                        )
+                        // the hidden part of the page below must not be tapped
+                        .pointerInput(Unit) { detectTapGestures { } }
+                )
+            }
+
             // ---- dots + buttons: float over the bottom of the pages
             val controlsModifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -534,10 +558,13 @@ private fun Controls(
     val revealDy = 22.dp
 
     Column(modifier) {
-        Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - seg(e, 0f, 0.35f) }) {
-            Dots(current = current, count = STEPS.size, dark = dark)
+        // the dots of the pages are gone in the iOS 27 style (the overview list is the navigation)
+        if (!ios) {
+            Box(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - seg(e, 0f, 0.35f) }) {
+                Dots(current = current, count = STEPS.size, dark = dark)
+            }
+            Spacer(Modifier.height(14.dp))
         }
-        Spacer(Modifier.height(14.dp))
         BoxWithConstraints(
             Modifier
                 .fillMaxWidth()
