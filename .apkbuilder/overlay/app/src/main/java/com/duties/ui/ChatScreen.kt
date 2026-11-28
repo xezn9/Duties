@@ -707,13 +707,15 @@ private fun ChatContent(
                 horizontalPadding = 0.dp,
                 onClick = { }
             ) {
-                // the two-gears picture (res/drawable-nodpi/ic_settings_gear.png: white gears on a transparent background).
-                // Dark: shown as it is. Light: tinted with the ink colour so it stays visible on the white button.
+                // the two-gears picture (res/drawable-nodpi/ic_settings_gear.png: gears on a transparent background).
+                // It is painted with the same ink as the other glass-button icons (LiquidInk): BLACK on the light liquid
+                // glass buttons, white on the dark ones. The back gear is half transparent in the picture, so it stays a
+                // softer second tone of the same colour.
                 Image(
                     painter = painterResource(R.drawable.ic_settings_gear),
                     contentDescription = null,
                     modifier = Modifier.size(26.dp),
-                    colorFilter = if (dark) null else ColorFilter.tint(LiquidInk)
+                    colorFilter = ColorFilter.tint(LiquidInk)
                 )
             }
         }
