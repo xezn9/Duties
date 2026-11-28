@@ -411,6 +411,18 @@ private fun ChatContent(
     val deleteFailText = stringResource(R.string.msg_delete_failed)
     val pinFailText = stringResource(R.string.msg_pin_failed)
     val focusReq = remember { FocusRequester() }
+    // reply (swipe on a bubble, or "Reply" in the long-press menu): focus the writing field AND force the keyboard up.
+    // requestFocus() alone does nothing when the field still has the focus after the keyboard was closed (Back button),
+    // so the keyboard is also asked for explicitly, one moment later (after the reply strip is composed).
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val kbScope = rememberCoroutineScope()
+    val openKeyboard: () -> Unit = {
+        kbScope.launch {
+            delay(40)
+            runCatching { focusReq.requestFocus() }
+            keyboardController?.show()
+        }
+    }
 
     // pinned messages (for everybody + the ones pinned for me), newest first
     var pickerOpen by remember { mutableStateOf(false) }
@@ -551,7 +563,7 @@ private fun ChatContent(
                         canReply = channel.canWrite(uid),
                         onReply = {
                             replyTo = replyRefOf(context, item.msgs)
-                            runCatching { focusReq.requestFocus() }
+                            openKeyboard()
                         },
                         onJump = jumpTo,
                         fg = fg,
@@ -820,7 +832,7 @@ private fun ChatContent(
                     MessageAction.UnpinMe -> chat.setPinnedForMe(t.msgs.first().id, false)
                     MessageAction.Reply -> {
                         replyTo = replyRefOf(context, t.msgs)
-                        runCatching { focusReq.requestFocus() }
+                        openKeyboard()
                     }
                 }
             },

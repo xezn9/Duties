@@ -163,7 +163,13 @@ internal fun MessageActionOverlay(
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val appDirection = LocalLayoutDirection.current
 
+    // The positions below are absolute screen pixels (bubble.left / right, from positionInRoot). In a right-to-left layout
+    // a child of the Box starts at the RIGHT edge, and absoluteOffset is added to that - so the menu (and the lit bubble)
+    // landed (maxW - width) pixels too far to the right and came out of the screen. This layer is therefore laid out
+    // left-to-right (x = 0 is the left edge, like the pixels), and the content of the menu goes back to the app direction.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -231,6 +237,7 @@ internal fun MessageActionOverlay(
                 .pointerInput(Unit) { detectTapGestures { } }            // taps on the menu do not close it
                 .padding(MSG_MENU_PAD)
         ) {
+          CompositionLocalProvider(LocalLayoutDirection provides appDirection) {
             t.actions.forEachIndexed { i, a ->
                 val danger = a == MessageAction.DeleteAll || a == MessageAction.DeleteMe
                 MsgMenuItem(
@@ -257,7 +264,9 @@ internal fun MessageActionOverlay(
                     onClick = { onAction(t, a) }
                 )
             }
+          }
         }
+    }
     }
 }
 
