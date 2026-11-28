@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -64,6 +64,8 @@ import kotlin.math.roundToInt
  *
  *   The owner / a supervisor, on his own message or on the message of another supervisor:
  *        Delete for everyone, Delete for me, Pin (or Unpin), Reply
+ *   The owner, on the message of anybody else (an ordinary member / a supervisor that was removed):
+ *        Delete for me, Pin (or Unpin) for everybody, Reply
  *   Everybody else (an ordinary member on a message of somebody else):
  *        Pin for me (or Unpin for me), Delete for me
  *
@@ -90,6 +92,7 @@ internal class MessageTarget(
 /**
  * What the person may do with [m] (delete / pin are also enforced by database.rules.json):
  *  - owner / supervisor on his own message or on a message of the owner / another supervisor -> the 4 options
+ *  - the owner on any other message -> delete for me, pin / unpin for everybody (the rules already let him), reply
  *  - his own message but he is not a supervisor any more -> delete for everyone, delete for me, pin for me
  *  - anything else -> pin for me, delete for me
  * [pinned] = pinned for everybody, [pinnedMe] = pinned for me only.
@@ -102,6 +105,7 @@ internal fun messageActions(
     pinnedMe: Boolean
 ): List<MessageAction> {
     val iAmSupervisor = channel.canWrite(uid)
+    val iAmOwner = channel.ownerUid == uid
     val senderIsSupervisor = m.uid == channel.ownerUid || m.uid in channel.admins
     // an ordinary member has nothing to do with a message that is already pinned for everybody
     val pinMe: MessageAction? = when {
@@ -117,6 +121,12 @@ internal fun messageActions(
                 if (pinned) MessageAction.Unpin else MessageAction.Pin,
                 MessageAction.Reply
             )
+        // the owner pins whatever he likes, even a message that is not his
+        iAmOwner -> listOf(
+            MessageAction.DeleteMe,
+            if (pinned) MessageAction.Unpin else MessageAction.Pin,
+            MessageAction.Reply
+        )
         m.uid == uid -> listOfNotNull(MessageAction.DeleteAll, MessageAction.DeleteMe, pinMe)
         else -> listOfNotNull(pinMe, MessageAction.DeleteMe)
     }
@@ -189,7 +199,8 @@ internal fun MessageActionOverlay(
         // the pressed bubble stays lit
         Box(
             Modifier
-                .offset { IntOffset(b.left.roundToInt(), b.top.roundToInt()) }
+                // absoluteOffset: the chat is right-to-left, a plain offset{} would mirror the x of the bubble's real place on the screen
+                .absoluteOffset { IntOffset(b.left.roundToInt(), b.top.roundToInt()) }
                 .size(with(density) { b.width.toDp() }, with(density) { b.height.toDp() })
                 .graphicsLayer { alpha = p.value.coerceIn(0f, 1f) }
                 .clip(RoundedCornerShape(20.dp))
@@ -199,7 +210,7 @@ internal fun MessageActionOverlay(
         val shape = RoundedCornerShape(26.dp)
         Column(
             Modifier
-                .offset { IntOffset(x.roundToInt(), y.roundToInt()) }
+                .absoluteOffset { IntOffset(x.roundToInt(), y.roundToInt()) }
                 .width(MSG_MENU_W)
                 .graphicsLayer {
                     val k = p.value

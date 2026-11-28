@@ -9,10 +9,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -88,6 +90,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.Density
@@ -391,6 +401,13 @@ private fun ChatContent(
     val menuP = remember { Animatable(0f) }
     var menuTarget by remember { mutableStateOf<MessageTarget?>(null) }
     var confirmDelete by remember { mutableStateOf<List<ChatMessage>?>(null) }
+    // messages that are turning into vapor right now: id of the item -> what to do when the animation ends (the real delete).
+    // The message stays on the screen until then; only after its animation the delete is sent / the message is hidden.
+    var vanishing by remember { mutableStateOf<Map<String, () -> Unit>>(emptyMap()) }
+    val vanish: (List<ChatMessage>, () -> Unit) -> Unit = { list, action ->
+        val id = list.firstOrNull()?.id
+        if (id == null) action() else if (id !in vanishing) vanishing = vanishing + (id to action)
+    }
     val deleteFailText = stringResource(R.string.msg_delete_failed)
     val pinFailText = stringResource(R.string.msg_pin_failed)
     val focusReq = remember { FocusRequester() }
@@ -525,6 +542,17 @@ private fun ChatContent(
                             )
                         },
                         highlight = highlightId != null && item.msgs.any { it.id == highlightId },
+                        vanish = vanishing.containsKey(item.id),
+                        onVanished = {
+                            val act = vanishing[item.id]
+                            vanishing = vanishing - item.id
+                            act?.invoke()
+                        },
+                        canReply = channel.canWrite(uid),
+                        onReply = {
+                            replyTo = replyRefOf(context, item.msgs)
+                            runCatching { focusReq.requestFocus() }
+                        },
                         onJump = jumpTo,
                         fg = fg,
                         time = timeFormat.format(Date(m.createdAtMs))
@@ -781,7 +809,7 @@ private fun ChatContent(
                 menuTarget = null
                 when (a) {
                     MessageAction.DeleteAll -> confirmDelete = t.msgs
-                    MessageAction.DeleteMe -> chat.hideForMe(t.msgs)
+                    MessageAction.DeleteMe -> vanish(t.msgs) { chat.hideForMe(t.msgs) }
                     MessageAction.Pin -> chat.setPinned(t.msgs.first().id, true) {
                         Toast.makeText(context, pinFailText, Toast.LENGTH_LONG).show()
                     }
@@ -818,7 +846,9 @@ private fun ChatContent(
             backdrop = chatBd,
             onConfirm = { list ->
                 confirmDelete = null
-                chat.deleteForAll(list, channel.canWrite(uid)) { Toast.makeText(context, deleteFailText, Toast.LENGTH_LONG).show() }
+                vanish(list) {
+                    chat.deleteForAll(list, channel.canWrite(uid)) { Toast.makeText(context, deleteFailText, Toast.LENGTH_LONG).show() }
+                }
             },
             onDismiss = { confirmDelete = null }
         )
@@ -875,13 +905,51 @@ private fun MessageBubble(
     onJump: (String) -> Unit,
     fg: Color,
     time: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** true = the message was deleted: it turns into vapor, the row folds up, then [onVanished] runs (the real delete). */
+    vanish: Boolean = false,
+    onVanished: () -> Unit = {},
+    /** true = a swipe to the right on the bubble answers it (only people who can write in the channel). */
+    canReply: Boolean = false,
+    onReply: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+
+    // ---- delete: the bubble evaporates (vapor 0 -> 1: blur + rise + fade + little puffs), then the row folds up (fold 0 -> 1)
+    val vapor = remember { Animatable(0f) }
+    val fold = remember { Animatable(0f) }
+    val puffs = remember(m.id) { vaporSeeds(m.id) }
+    val vanishNow by rememberUpdatedState(vanish)
+    val onVanishedNow by rememberUpdatedState(onVanished)
+    var vanishDone by remember { mutableStateOf(false) }
+    LaunchedEffect(vanish) {
+        if (vanish) {
+            vapor.animateTo(1f, tween(1100, easing = CubicBezierEasing(0.35f, 0f, 0.55f, 1f)))
+            fold.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
+            vanishDone = true
+            onVanishedNow()
+        }
+    }
+    // scrolled away (the item left the screen) in the middle of the animation: the delete must still happen
+    DisposableEffect(Unit) {
+        onDispose {
+            if (vanishNow && !vanishDone) {
+                vanishDone = true
+                onVanishedNow()
+            }
+        }
+    }
+
+    // ---- swipe to the right = reply: the bubble follows the finger (with resistance), a reply button shows in the free space
+    val swipeRaw = remember { Animatable(0f) }
+    val onReplyNow by rememberUpdatedState(onReply)
+    val replyPainter = painterResource(R.drawable.ic_reply)
     // long press anywhere on the bubble (text, picture or album) = the message menu, with the bubble's place on the screen
     var bubbleCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val longPress: () -> Unit = {
-        bubbleCoords?.takeIf { it.isAttached }?.let { onLongPress(it.boundsInRoot()) }
+        if (!vanishNow) bubbleCoords?.takeIf { it.isAttached }?.let { onLongPress(it.boundsInRoot()) }
     }
     val longPressNow by rememberUpdatedState(longPress)
     // after "go to the message" the bubble flashes a warm color for a moment
@@ -913,23 +981,32 @@ private fun MessageBubble(
     // the item's height grows from 0 to its real height: the older messages slide up smoothly and the new bubble
     // comes out from under them (from the writing bar). It is the only motion: nothing else scrolls or moves.
     Box(
-        modifier.layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints)
-            val h = (placeable.height * enter.value.coerceIn(0f, 1f)).roundToInt()
-            layout(placeable.width, h) { placeable.place(0, 0) }
-        }
+        modifier
+            .zIndex(if (vanish) 1f else 0f)                 // the vapor of this message rises over its neighbours
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val h = (placeable.height * enter.value.coerceIn(0f, 1f) * (1f - fold.value)).roundToInt()
+                layout(placeable.width, h) { placeable.place(0, 0) }
+            }
     ) {
     Box(
         Modifier
             .fillMaxWidth()
             .onSizeChanged { onHeight(it.height) }
+            .graphicsLayer { alpha = 1f - fold.value }
             .padding(top = if (topGap) 6.dp else 0.dp),
         contentAlignment = if (mine) Alignment.CenterStart else Alignment.CenterEnd
     ) {
         // right-to-left row: mine = [photo][bubble] on the right, the others = [bubble][photo] on the left.
         Row(verticalAlignment = Alignment.Bottom) {
             if (mine) {
-                MsgAvatarSlot(showAvatar, isNew, dropPx, photo, m.name, openProfile)
+                // my bubble moves toward my photo when it is swiped: the photo fades so the bubble does not drive over it
+                Box(
+                    Modifier.graphicsLayer {
+                        val f = swipeBand(swipeRaw.value, SWIPE_MAX.toPx()) / SWIPE_MAX.toPx()
+                        alpha = (1f - 1.6f * f).coerceIn(0f, 1f)
+                    }
+                ) { MsgAvatarSlot(showAvatar, isNew, dropPx, photo, m.name, openProfile) }
                 Spacer(Modifier.width(6.dp))
             }
             Column(
@@ -942,6 +1019,10 @@ private fun MessageBubble(
                         scaleX = sc
                         scaleY = sc
                         transformOrigin = TransformOrigin(if (mine) 1f else 0f, 0f)
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        drawVapor(vapor.value, puffs)          // the little puffs of vapor over the bubble
                     }
             ) {
                 if (showName && m.name.isNotBlank()) {
@@ -958,8 +1039,72 @@ private fun MessageBubble(
                     )
                 }
                 val isMedia = m.kind != null
+                Box(
+                    Modifier
+                        .pointerInput(canReply) {
+                            if (!canReply) return@pointerInput
+                            val maxPx = SWIPE_MAX.toPx()
+                            val commitPx = SWIPE_COMMIT.toPx()
+                            var armed = false
+                            detectHorizontalDragGestures(
+                                onDragStart = {
+                                    armed = false
+                                    scope.launch { swipeRaw.stop() }
+                                },
+                                onHorizontalDrag = { change, amount ->
+                                    change.consume()
+                                    // only to the right (a positive amount is the right side of the screen in LTR and in RTL)
+                                    val raw = (swipeRaw.value + amount).coerceIn(0f, maxPx * 6f)
+                                    scope.launch { swipeRaw.snapTo(raw) }
+                                    val nowArmed = raw >= commitPx
+                                    if (nowArmed != armed) {
+                                        armed = nowArmed
+                                        if (nowArmed) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                },
+                                onDragEnd = {
+                                    val fire = swipeRaw.value >= commitPx
+                                    scope.launch { swipeRaw.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
+                                    if (fire) onReplyNow()
+                                },
+                                onDragCancel = {
+                                    scope.launch { swipeRaw.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f)) }
+                                }
+                            )
+                        }
+                        .drawBehind {
+                            // the reply button, in the free place that the bubble leaves when it moves to the right
+                            val d = swipeBand(swipeRaw.value, SWIPE_MAX.toPx())
+                            val prog = ((d - 8.dp.toPx()) / 30.dp.toPx()).coerceIn(0f, 1f)
+                            if (prog > 0f) {
+                                val armed = swipeRaw.value >= SWIPE_COMMIT.toPx()
+                                val c = Offset(d / 2f, size.height / 2f)
+                                val r = 15.dp.toPx() * prog * (if (armed) 1.1f else 1f)
+                                drawCircle(fg.copy(alpha = if (armed) 0.28f else 0.14f), r, c)
+                                val isz = r * 1.2f
+                                translate(left = c.x - isz / 2f, top = c.y - isz / 2f) {
+                                    with(replyPainter) {
+                                        draw(size = Size(isz, isz), colorFilter = ColorFilter.tint(fg.copy(alpha = prog)))
+                                    }
+                                }
+                            }
+                        }
+                ) {
                 Column(
                     Modifier
+                        .graphicsLayer {
+                            translationX = swipeBand(swipeRaw.value, SWIPE_MAX.toPx())
+                            val k = vapor.value
+                            if (k > 0f) {
+                                // evaporate: it blurs, rises a little, stretches upward and fades out
+                                alpha = (1f - (k - 0.1f) / 0.75f).coerceIn(0f, 1f)
+                                translationY = -k * 22.dp.toPx()
+                                scaleX = 1f + 0.05f * k
+                                scaleY = 1f + 0.12f * k
+                                transformOrigin = TransformOrigin(0.5f, 1f)
+                                renderEffect = blurEffect(22.dp.toPx() * k)
+                            }
+                        }
                         .onGloballyPositioned { bubbleCoords = it }
                         .pointerInput(Unit) { detectTapGestures(onLongPress = { longPressNow() }) }
                         .background(bubbleColor, shape)
@@ -998,6 +1143,7 @@ private fun MessageBubble(
                         style = TextStyle(color = Color(0xFF8A8F98), fontSize = 11.sp)
                     )
                 }
+                }
             }
             if (!mine) {
                 Spacer(Modifier.width(6.dp))
@@ -1005,6 +1151,48 @@ private fun MessageBubble(
             }
         }
     }
+    }
+}
+
+private val SWIPE_MAX = 44.dp        // how far the bubble can go to the right (the finger can go further, with resistance)
+private val SWIPE_COMMIT = 56.dp     // how far the finger must go for the swipe to count as a reply
+
+/** The bubble follows the finger with more and more resistance: 1:1 at the start, never more than [maxPx]. */
+private fun swipeBand(raw: Float, maxPx: Float): Float = maxPx * (1f - exp(-raw / maxPx))
+
+private const val VAPOR_PUFFS = 28
+
+/** Random numbers (fixed per message, so the vapor of one message always looks the same): 6 for each puff. */
+private fun vaporSeeds(id: String): FloatArray {
+    val r = java.util.Random(id.hashCode().toLong() xor 0x5DEECE66DL)
+    return FloatArray(VAPOR_PUFFS * 6) { r.nextFloat() }
+}
+
+/** Soft little clouds that appear over the bubble, rise, drift sideways and fade (v = 0..1 is the evaporation). */
+private fun DrawScope.drawVapor(v: Float, seeds: FloatArray) {
+    if (v <= 0f || v >= 1f) return
+    val w = size.width
+    val h = size.height
+    for (i in 0 until VAPOR_PUFFS) {
+        val o = i * 6
+        val start = seeds[o] * 0.45f                                  // when this puff starts
+        val q = ((v - start) / (1f - start)).coerceIn(0f, 1f)         // its own progress 0..1
+        if (q <= 0f) continue
+        val x0 = seeds[o + 1] * w
+        val y0 = (0.1f + 0.9f * seeds[o + 2]) * h
+        val rise = (30f + 80f * seeds[o + 3]).dp.toPx() * q
+        val drift = (seeds[o + 4] - 0.5f) * 40.dp.toPx() * q +
+            sin(q * 2f * PI.toFloat() + seeds[o + 5] * 6.28f) * 5.dp.toPx()
+        val radius = (6f + 10f * seeds[o + 5]).dp.toPx() * (0.7f + 0.9f * q)
+        val a = sin(PI.toFloat() * q) * 0.6f                          // in, then out
+        val c = Offset(x0 + drift, y0 - rise)
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(Color(0xFFF4F7FC).copy(alpha = a), Color.Transparent), center = c, radius = radius
+            ),
+            radius = radius,
+            center = c
+        )
     }
 }
 
