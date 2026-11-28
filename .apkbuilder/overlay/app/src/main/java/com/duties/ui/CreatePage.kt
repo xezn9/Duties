@@ -377,7 +377,8 @@ fun CreatePage(
                     onBack = {
                         if (current > 0 && !collapsed) scope.launch {
                             pagerState.animateScrollToPage(
-                                current - 1,
+                                // iOS 27: a rule goes back to the overview (the list), not to the rule before it
+                                if (AppStyle.ios27) 0 else current - 1,
                                 animationSpec = spring(dampingRatio = 0.85f, stiffness = 220f)
                             )
                         }
@@ -388,7 +389,8 @@ fun CreatePage(
                                 // the form is open: this button is gone (it comes back when the form is closed)
                                 windowOpen -> Unit
                                 collapsed -> reopen()
-                                current == last -> collapse()
+                                // iOS 27: "Done" is on the overview page and folds the guide from there
+                                current == last || AppStyle.ios27 -> collapse()
                                 else -> scope.launch {
                                     pagerState.animateScrollToPage(
                                         current + 1,
@@ -457,6 +459,20 @@ private fun Controls(
         targetValue = if (current > 0 && !collapsed) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 300f),
         label = "backPill"
+    )
+    // iOS 27: the rows of the overview open the rules, so there is no "Next". The overview has "Done" (it folds the guide);
+    // on a rule the "Back" button takes the whole width (it returns to the overview).
+    val ios = AppStyle.ios27
+    val hidePrimary = ios && !collapsed && current != 0
+    val backFull by animateFloatAsState(
+        targetValue = if (ios && !collapsed && current > 0) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
+        label = "backFull"
+    )
+    val primaryGone by animateFloatAsState(
+        targetValue = if (hidePrimary) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
+        label = "primaryGone"
     )
 
     // ---- after the guide was swallowed: the small pill rises like a droplet and "Create channel" drips out under it
@@ -530,10 +546,11 @@ private fun Controls(
                 // centre of the row = where the pill ends up (the guide is pulled into this point)
                 .onGloballyPositioned { onTarget(it.boundsInRoot().center) }
         ) {
-            val backW = 112.dp * backFrac
-            val gap = 10.dp * backFrac
+            val backW = lerp(112.dp * backFrac, maxWidth, backFull)
+            val gap = 10.dp * backFrac * (1f - backFull)
             val m = SETTLE.transform(seg(e, 0.45f, 1f))      // the pill shrinks while the guide arrives in it
-            val pillW = lerp(maxWidth - backW - gap, smallW, m)
+            // fully gone (iOS 27, a rule or the overview): no width, so it does not catch touches either
+            val pillW = if (primaryGone > 0.99f) 0.dp else lerp(maxWidth - backW - gap, smallW, m).coerceAtLeast(0.dp)
             val pillH = lerp(54.dp, 46.dp, m)
 
             // ---- Create channel (appears only while the rules are folded; empty action for now)
@@ -620,7 +637,7 @@ private fun Controls(
                 Spacer(Modifier.width(gap))
                 // ---- Next / Done  ->  small "read the rules again" (orange glass)
                 LiquidButton(
-                    onClick = onPrimary,
+                    onClick = { if (!hidePrimary) onPrimary() },
                     backdrop = backdrop,
                     tint = BUTTON_ORANGE,
                     modifier = Modifier
@@ -637,7 +654,7 @@ private fun Controls(
                             val gone = 1f - ps.coerceIn(0f, 1f)
                             val hs = 0.4f + 0.6f * ps
                             translationY = -riseDp.toPx() * r + (1f - pillIn.value) * revealDy.toPx() + (1f - ps) * 70.dp.toPx()
-                            alpha = pillIn.value * ps.coerceIn(0f, 1f)
+                            alpha = pillIn.value * ps.coerceIn(0f, 1f) * (1f - primaryGone)
                             scaleX = g * (1f - 0.14f * travel) * hs
                             scaleY = g * (1f + 0.22f * travel) * hs
                             renderEffect = blurEffect(20.dp.toPx() * gone)
@@ -647,7 +664,7 @@ private fun Controls(
                     Box(Modifier.wrapContentWidth(unbounded = true), contentAlignment = Alignment.Center) {
                         // Next / Done fades out while the pill shrinks ...
                         BasicText(
-                            stringResource(if (current == last) R.string.done else R.string.create_next),
+                            stringResource(if (ios || current == last) R.string.done else R.string.create_next),
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.graphicsLayer { alpha = 1f - seg(m, 0f, 0.45f) },
