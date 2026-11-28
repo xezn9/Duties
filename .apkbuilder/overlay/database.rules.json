@@ -230,6 +230,28 @@
             "createdAt": {
               ".validate": "newData.val() === now"
             },
+            // picture / video (the file itself is in chatMedia/{cid}/{mid}): kind, size of the picture, a small preview, the number of pieces
+            "kind": {
+              ".validate": "newData.isString() && (newData.val() === 'image' || newData.val() === 'video')"
+            },
+            "w": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000"
+            },
+            "h": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000"
+            },
+            "thumb": {
+              ".validate": "newData.isString() && newData.val().length <= 60000"
+            },
+            "chunks": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 24"
+            },
+            "size": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 12582912"
+            },
+            "dur": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
             "$other": {
               ".validate": false
             }
@@ -238,6 +260,22 @@
 
         "$other": {
           ".validate": false
+        }
+      }
+    },
+
+    // chatMedia/{cid}/{mid}/{0..23} = the pieces (base64 text, 512 KB each) of the picture / video of one message.
+    // Members read; the owner and the supervisors write a piece once (the same people who may write messages).
+    // Only the owner can delete (the whole channel goes with its chat).
+    "chatMedia": {
+      "$cid": {
+        ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()",
+        ".write": "auth != null && !newData.exists() && root.child('chats').child($cid).child('owner').val() === auth.uid",
+        "$mid": {
+          "$i": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
+            ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 524288"
+          }
         }
       }
     },

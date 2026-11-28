@@ -2,6 +2,10 @@ package com.duties.ui
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
@@ -329,6 +333,38 @@ private fun ChatContent(
     val failText = stringResource(R.string.chat_send_failed)
     val timeFormat = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
 
+    // pictures / videos: the clip button in the writing bar opens the gallery, the file is sent as soon as it is picked
+    val mediaTooBigText = stringResource(R.string.chat_media_too_big)
+    val mediaLoadFailedText = stringResource(R.string.chat_media_load_failed)
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            chat.sendMedia(uri) { tooBig ->
+                Toast.makeText(context, if (tooBig) mediaTooBigText else failText, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    // opening a picture / video from a bubble (the viewers are drawn over the whole chat, at the end of this function)
+    val mediaScope = rememberCoroutineScope()
+    var viewImage by remember { mutableStateOf<ViewedImage?>(null) }
+    var viewVideo by remember { mutableStateOf<ChatMessage?>(null) }
+    var openId by remember { mutableStateOf<String?>(null) }
+    val openMedia: (ChatMessage) -> Unit = { m ->
+        if (m.kind == "video") {
+            viewVideo = m
+        } else if (m.kind == "image") {
+            openId = m.id
+            // the small preview shows at once, the full picture replaces it when it has arrived
+            m.thumb?.let { t -> decodeUserPhoto(t)?.let { viewImage = ViewedImage(it) } }
+            mediaScope.launch {
+                val full = ChatMedia.loadImage(context, channel.id, m)
+                if (openId == m.id) {
+                    if (full != null) viewImage = ViewedImage(full)
+                    else Toast.makeText(context, mediaLoadFailedText, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         // ---------------- background + messages
         Box(
@@ -426,6 +462,7 @@ private fun ChatContent(
                         dropPx = dropPx,
                         onHeight = { heights[m.id] = it },
                         onAvatarClick = onAvatarClick,
+                        onOpenMedia = openMedia,
                         fg = fg,
                         time = timeFormat.format(Date(m.createdAtMs))
                     )
@@ -560,32 +597,69 @@ private fun ChatContent(
                     Modifier
                         .weight(1f)
                         .liquidCard(chatBd, RoundedCornerShape(26.dp), dark)
-                        .heightIn(min = BAR_BUTTON)
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                        .heightIn(min = BAR_BUTTON),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    BasicTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        maxLines = 5,
-                        textStyle = TextStyle(
-                            color = fg, fontSize = 16.sp, lineHeight = 22.sp,
-                            textDirection = TextDirection.Content
-                        ),
-                        cursorBrush = SolidColor(AppAccent.pick(Color(0xFFFF9A2E))),
-                        modifier = Modifier.fillMaxWidth(),
-                        decorationBox = { inner ->
-                            Box(contentAlignment = Alignment.CenterStart) {
-                                if (draft.isEmpty()) {
-                                    BasicText(
-                                        stringResource(R.string.chat_hint),
-                                        style = TextStyle(color = sub, fontSize = 16.sp, lineHeight = 22.sp)
+                    // right-to-left: the text starts at the right, the clip button (picture / video) is at the left end
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            maxLines = 5,
+                            textStyle = TextStyle(
+                                color = fg, fontSize = 16.sp, lineHeight = 22.sp,
+                                textDirection = TextDirection.Content
+                            ),
+                            cursorBrush = SolidColor(AppAccent.pick(Color(0xFFFF9A2E))),
+                            modifier = Modifier.weight(1f).padding(vertical = 13.dp),
+                            decorationBox = { inner ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (draft.isEmpty()) {
+                                        BasicText(
+                                            stringResource(R.string.chat_hint),
+                                            style = TextStyle(color = sub, fontSize = 16.sp, lineHeight = 22.sp)
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                        val up = chat.uploading
+                        val accent = AppAccent.pick(Color(0xFFFF9A2E))
+                        Box(
+                            Modifier
+                                .padding(bottom = 4.dp)
+                                .size(40.dp)
+                                .pointerInput(up == null) {
+                                    detectTapGestures(onTap = {
+                                        if (up == null) {
+                                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+                                        }
+                                    })
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (up == null) {
+                                GlyphIcon(R.drawable.ic_attach, sub, 24.dp)
+                            } else {
+                                // sending: a ring that fills up
+                                Canvas(Modifier.size(24.dp)) {
+                                    val sw = 2.5.dp.toPx()
+                                    drawCircle(sub.copy(alpha = 0.25f), style = Stroke(sw))
+                                    drawArc(
+                                        color = accent,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f * up.coerceIn(0.06f, 1f),
+                                        useCenter = false,
+                                        style = Stroke(sw, cap = StrokeCap.Round)
                                     )
                                 }
-                                inner()
                             }
                         }
-                    )
+                    }
                 }
                 GlassSurface(
                     backdrop = chatBd,
@@ -610,6 +684,15 @@ private fun ChatContent(
                 }
             }
         }
+
+        // ---------------- full screen picture / video (over everything in the chat)
+        ImageViewerHost(viewImage) {
+            viewImage = null
+            openId = null
+        }
+        viewVideo?.let { vm ->
+            VideoPlayerOverlay(channelId = channel.id, m = vm, onDismiss = { viewVideo = null })
+        }
     }
 }
 
@@ -632,6 +715,7 @@ private fun MessageBubble(
     dropPx: Float,
     onHeight: (Int) -> Unit,
     onAvatarClick: (ProfileTarget) -> Unit,
+    onOpenMedia: (ChatMessage) -> Unit,
     fg: Color,
     time: String,
     modifier: Modifier = Modifier
@@ -707,21 +791,30 @@ private fun MessageBubble(
                         )
                     )
                 }
+                val isMedia = m.kind != null
                 Column(
                     Modifier
                         .background(Color.White, shape)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(if (isMedia) PaddingValues(4.dp) else PaddingValues(horizontal = 14.dp, vertical = 8.dp))
                 ) {
-                    BasicText(
-                        m.text,
-                        style = TextStyle(
-                            color = Color(0xFF101114), fontSize = 16.sp, lineHeight = 22.sp,
-                            textDirection = TextDirection.Content
+                    if (isMedia) {
+                        MediaThumb(m) { onOpenMedia(m) }
+                    } else {
+                        BasicText(
+                            m.text,
+                            style = TextStyle(
+                                color = Color(0xFF101114), fontSize = 16.sp, lineHeight = 22.sp,
+                                textDirection = TextDirection.Content
+                            )
                         )
-                    )
+                    }
                     BasicText(
                         time,
-                        modifier = Modifier.align(Alignment.End).padding(top = 2.dp),
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(top = 2.dp)
+                            .padding(horizontal = if (isMedia) 8.dp else 0.dp)
+                            .padding(bottom = if (isMedia) 2.dp else 0.dp),
                         style = TextStyle(color = Color(0xFF8A8F98), fontSize = 11.sp)
                     )
                 }

@@ -1,6 +1,7 @@
 package com.duties.ui
 
 import android.content.Context
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,7 +11,10 @@ import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.Query
 import com.google.firebase.database.ServerValue
 import com.google.firebase.database.ValueEventListener
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /*
@@ -22,7 +26,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   chats/{channelId}/admins/{uid}        = true   (supervisors: they can write, like the owner)
  *   chats/{channelId}/adminPerms/{uid}    = { ban, kick, edit }  (what each supervisor may do, set by the owner)
  *   chats/{channelId}/banned/{uid}        = true   (banned: nobody can add him to "members" until the ban is lifted)
- *   chats/{channelId}/messages/{pushId}   = { uid, name, text, createdAt }
+ *   chats/{channelId}/messages/{pushId}   = { uid, name, text, createdAt }  (+ kind, w, h, thumb, chunks, size, dur for a picture / video)
+ *   chatMedia/{channelId}/{pushId}/{0..n} = the pieces of the picture / video file (base64), see ChatMedia.kt
  *   chats/{channelId}/requests/{uid}      = { name, username, createdAt }  (a request to join a PRIVATE channel, see JoinRequests.kt:
  *                                           only the owner and the supervisors can read it, only the owner accepts / rejects it)
  *
@@ -36,7 +41,15 @@ class ChatMessage(
     val uid: String,
     val name: String,
     val text: String,
-    val createdAtMs: Long
+    val createdAtMs: Long,
+    // picture / video (see ChatMedia.kt): kind = "image" | "video", null for a normal text message
+    val kind: String? = null,
+    val w: Int = 0,
+    val h: Int = 0,
+    val thumb: String? = null,          // small preview, base64 JPEG
+    val chunks: Int = 0,                // pieces of the file in chatMedia/{channel}/{message}
+    val size: Long = 0,
+    val durMs: Long = 0
 )
 
 /**
@@ -191,6 +204,8 @@ internal object ChatRooms {
 
     /** The channel was deleted: its whole chat goes (only the owner is allowed to do it). */
     fun delete(channelId: String) {
+        // the pictures / videos first: their rule looks at the owner of the room, which is gone after the second line
+        runCatching { FirebaseDatabase.getInstance().getReference("chatMedia").child(channelId).removeValue() }
         runCatching { room(channelId).removeValue() }
     }
 
@@ -253,6 +268,10 @@ class ChatState(
 
     /** The server refused to show the chat (not a member yet, no internet for the first time, ...). */
     var failed by mutableStateOf(false)
+        private set
+
+    /** 0..1 while a picture / video is being sent (null = nothing is being sent). */
+    var uploading by mutableStateOf<Float?>(null)
         private set
 
     private var query: Query? = null
@@ -339,6 +358,24 @@ class ChatState(
         return true
     }
 
+    /**
+     * Sends a picture or a video picked from the gallery. It keeps uploading even if the chat is closed.
+     * [onFailed] runs on the main thread: tooBig = a video over the limit (ChatMedia.MAX_VIDEO), otherwise a network / server error.
+     */
+    fun sendMedia(uri: Uri, onFailed: (tooBig: Boolean) -> Unit) {
+        if (uploading != null) return
+        uploading = 0f
+        val app = context.applicationContext
+        val name = senderName().trim().take(24).ifBlank { "?" }
+        ChatMedia.scope.launch {
+            val r = ChatMedia.send(app, channelId, channelName, uid, name, uri) { uploading = it }
+            withContext(Dispatchers.Main) {
+                uploading = null
+                if (r != ChatMedia.Result.OK) onFailed(r == ChatMedia.Result.TOO_BIG)
+            }
+        }
+    }
+
     private fun toMessage(s: DataSnapshot): ChatMessage? {
         val id = s.key ?: return null
         val sender = s.child("uid").value as? String ?: return null
@@ -348,7 +385,14 @@ class ChatState(
             uid = sender,
             name = s.child("name").value as? String ?: "",
             text = text,
-            createdAtMs = (s.child("createdAt").value as? Number)?.toLong() ?: System.currentTimeMillis()
+            createdAtMs = (s.child("createdAt").value as? Number)?.toLong() ?: System.currentTimeMillis(),
+            kind = (s.child("kind").value as? String)?.takeIf { it == "image" || it == "video" },
+            w = (s.child("w").value as? Number)?.toInt() ?: 0,
+            h = (s.child("h").value as? Number)?.toInt() ?: 0,
+            thumb = s.child("thumb").value as? String,
+            chunks = (s.child("chunks").value as? Number)?.toInt() ?: 0,
+            size = (s.child("size").value as? Number)?.toLong() ?: 0L,
+            durMs = (s.child("dur").value as? Number)?.toLong() ?: 0L
         )
     }
 

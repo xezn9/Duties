@@ -198,6 +198,11 @@
     <string name="chat_members">%1$d عضو</string>
     <string name="chat_empty">ما اكو رسائل لحد الان\nاكتب أول رسالة بالقناة</string>
     <string name="chat_error">ما گدرت أفتح المحادثة هسه، تأكد من الانترنت وجرّب مرة ثانية</string>
+    <string name="chat_media_image">📷 صورة</string>
+    <string name="chat_media_video">🎬 فيديو</string>
+    <string name="chat_media_too_big">الفيديو كبير، الحد الأقصى 8 ميگا</string>
+    <string name="chat_media_loading">جاري التحميل</string>
+    <string name="chat_media_load_failed">ما گدرت أحمّل الملف، تأكد من الانترنت</string>
     <string name="chat_send_failed">ما انرسلت الرسالة، جرّب مرة ثانية</string>
     <string name="push_channel_name">رسائل المحادثات</string>
 
