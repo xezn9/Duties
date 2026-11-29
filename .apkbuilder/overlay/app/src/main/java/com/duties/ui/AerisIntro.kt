@@ -224,7 +224,6 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     val s = remember { DiveState() }
     var lo by remember { mutableStateOf<Array<ImageBitmap>?>(null) }
     val hi = remember { mutableStateMapOf<Int, ImageBitmap>() }
-    var loginOn by remember { mutableStateOf(false) }
     val fade = remember { Animatable(0f) }
     val reveal = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -296,14 +295,6 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
         }
     }
 
-    // the small sign-in screen is composed only when the door is near (so its own entrance plays each time)
-    LaunchedEffect(Unit) {
-        snapshotFlow { s.t }.collect {
-            if (!loginOn && it > 8.0f) loginOn = true
-            else if (loginOn && it < 7.8f) loginOn = false
-        }
-    }
-
     val nextIdx by remember { derivedStateOf { min(s.t.roundToInt() + 1, LAST + 1) } }
     val showCard by remember { derivedStateOf { s.t < 10.6f } }
     val density = LocalDensity.current.density
@@ -367,19 +358,21 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
             }
         }
 
-        // The sign-in screen inside the door of the last picture: the screen is laid out like the full page and
+        // The sign-in screen inside the door of the last picture (it is there from the start, tiny, at the far end of the corridor): the screen is laid out like the full page and
         // scaled to the size of the door opening, which grows with the zoom until it fills the phone.
-        if (loginOn) {
+        run {
             val panel = AppStyle.bg(dark)
             Box(
                 Modifier
                     .fillMaxSize()
                     .drawWithContent {
                         val side = max(size.width, size.height) * windowScale(s.t)
-                        val l = size.width / 2f - side / 2f + side * WIN_L
-                        val r = size.width / 2f + side / 2f - side * WIN_R
-                        val tp = size.height / 2f - side / 2f + side * WIN_T
-                        val b = size.height / 2f + side / 2f - side * WIN_B
+                        // the frame insets fade into a small overshoot, so no strip of the picture is left at the edges
+                        val m = 1f - 2f * smoothstep(10.4f, 11f, s.t)
+                        val l = size.width / 2f - side / 2f + side * WIN_L * m
+                        val r = size.width / 2f + side / 2f - side * WIN_R * m
+                        val tp = size.height / 2f - side / 2f + side * WIN_T * m
+                        val b = size.height / 2f + side / 2f - side * WIN_B * m
                         if (r - l > 2f && b - tp > 2f) {
                             drawRect(panel, topLeft = Offset(l, tp), size = Size(r - l, b - tp))
                             clipRect(l, tp, r, b) { this@drawWithContent.drawContent() }
