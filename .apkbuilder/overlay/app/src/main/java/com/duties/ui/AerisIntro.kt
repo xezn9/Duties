@@ -295,9 +295,13 @@ private class DiveState {
         speed = (target + (speed - target) * exp(-rate * dt)).coerceIn(-MAX_SPEED, MAX_SPEED)
         var nt = t + speed * dt
         if (nt >= T_STOP) {
+            // it got to the door while moving forward (the speed is still forward, or the drift is forward). `dir` alone is not enough:
+            // a flick followed by a tiny move back of the finger flips `dir` to -1 while the speed is still forward, and then the dive
+            // stopped at the door and drifted back instead of opening the sign-in page.
+            val forward = speed > 0f || dir == 1
             nt = T_STOP
             if (speed > 0f) speed = 0f
-            if (autoOpen && dir == 1) arrived = true     // got to the door: keep going, into the sign-in page
+            if (autoOpen && forward) arrived = true     // got to the door: keep going, into the sign-in page
         } else if (nt <= 0f) {
             nt = 0f
             if (speed < 0f) speed = 0f
