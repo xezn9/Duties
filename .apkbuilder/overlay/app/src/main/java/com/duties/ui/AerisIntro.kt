@@ -2,9 +2,13 @@ package com.duties.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -13,18 +17,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -57,23 +68,33 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.duties.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.lang.ref.SoftReference
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
@@ -101,6 +122,13 @@ import kotlin.math.roundToInt
  *
  * Pictures: assets/aeris/p00.webp .. p10.webp (2048 x 2048). All of them are decoded once at 1024 px; the one in
  * front (k and k+1) is decoded again at 2048 px while it is near the screen.
+ *
+ * Instant start: the decoding of the pictures starts when the APP starts (DutiesApplication -> AerisImages.preload), in 3 threads,
+ * the three pictures of the first frame first. So the intro is complete from its very first frame: no empty screen, no fade, and the
+ * NEXT card is there at once.
+ *
+ * The title "Duties" and the text under it are shown from the start over the pictures (top of the screen). When the sign-in page opens
+ * they travel (together with the zoom) to their place on the sign-in page, above the Google button (see DutiesHeader).
  */
 
 private class Pic(val title: String, val sub: String)
@@ -141,6 +169,11 @@ private val TRANSITION = CubicBezierEasing(0.65f, 0f, 0.35f, 1f)
 
 private val LAYER_SCALE = floatArrayOf(1f, 0.5f, 0.25f)
 
+// the title + text: where they stand over the pictures (distance under the status bar) and how they travel to the sign-in page
+private val HEADER_INTRO_TOP = 56.dp
+private const val HEADER_DELAY_MS = 120L
+private val HEADER_MOVE = spring<Float>(dampingRatio = 0.86f, stiffness = 130f)
+
 private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
     val v = ((x - e0) / (e1 - e0)).coerceIn(0f, 1f)
     return v * v * (3f - 2f * v)
@@ -149,8 +182,23 @@ private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
 // ---------------------------------------------------------------------------------------------
 // pictures
 // ---------------------------------------------------------------------------------------------
-private object AerisImages {
-    private var lowCache: SoftReference<Array<ImageBitmap>>? = null
+internal object AerisImages {
+    private val futures = ConcurrentHashMap<Int, Future<ImageBitmap>>()
+    private val pool: ThreadPoolExecutor by lazy {
+        ThreadPoolExecutor(3, 3, 3L, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>()).apply { allowCoreThreadTimeOut(true) }
+    }
+
+    /** how many intro screens are on right now (main thread) */
+    private var inUse = 0
+
+    /** The order the pictures are needed in: the start picture and the two inside it (the first frame), then forward, then back. */
+    val ORDER: List<Int> = run {
+        val k = floor(INITIAL_T).toInt()
+        (k..LAST).toList() + (k - 1 downTo 0).toList()
+    }
+
+    /** The pictures the first frame draws. */
+    val FIRST: List<Int> = ORDER.take(3)
 
     fun decode(ctx: Context, idx: Int, sample: Int): ImageBitmap {
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -161,9 +209,41 @@ private object AerisImages {
         return bmp.asImageBitmap()
     }
 
-    fun low(ctx: Context): Array<ImageBitmap> {
-        lowCache?.get()?.let { return it }
-        return Array(LAST + 1) { decode(ctx, it, 2) }.also { lowCache = SoftReference(it) }
+    private fun low(ctx: Context, idx: Int): Future<ImageBitmap> {
+        futures[idx]?.let { return it }
+        return synchronized(this) {
+            futures.getOrPut(idx) { pool.submit(Callable<ImageBitmap> { decode(ctx, idx, 2) }) }
+        }
+    }
+
+    /** The picture [idx] at half size (1024 px). Waits when it is still being decoded; decodes it right now when nobody asked before. */
+    fun get(ctx: Context, idx: Int): ImageBitmap =
+        try {
+            low(ctx.applicationContext, idx).get()
+        } catch (e: Exception) {
+            futures.remove(idx)
+            decode(ctx, idx, 2)
+        }
+
+    /** Starts decoding all the pictures in the background. Called when the app starts and nobody is saved on the phone. */
+    fun preload(ctx: Context) {
+        val app = ctx.applicationContext
+        for (i in ORDER) low(app, i)
+        // if the intro never opens (the person was signed in after all), the memory is let go
+        Handler(Looper.getMainLooper()).postDelayed({ if (inUse == 0) futures.clear() }, 20_000L)
+    }
+
+    fun enter() {
+        inUse++
+    }
+
+    /** The intro left the screen: the pictures are let go (they are decoded again if the intro comes back, after a sign out). */
+    fun leave() {
+        inUse--
+        if (inUse <= 0) {
+            inUse = 0
+            futures.clear()
+        }
     }
 }
 
@@ -222,11 +302,22 @@ private fun windowScale(tIn: Float): Float {
 fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     val ctx = LocalContext.current.applicationContext
     val s = remember { DiveState() }
-    var lo by remember { mutableStateOf<Array<ImageBitmap>?>(null) }
+    // The three pictures of the first frame are taken NOW (already decoded by the background threads that started with the app, or
+    // decoded right here): the screen is complete from its first frame. The others arrive one by one in the background.
+    val lo = remember {
+        mutableStateMapOf<Int, ImageBitmap>().also { m ->
+            for (i in AerisImages.FIRST) m[i] = AerisImages.get(ctx, i)
+        }
+    }
     val hi = remember { mutableStateMapOf<Int, ImageBitmap>() }
-    val fade = remember { Animatable(0f) }
-    val reveal = remember { Animatable(0f) }
+    // 0 = the title and the text under it stand at the top of the intro, 1 = they stand in their place on the sign-in page
+    val headerP = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        AerisImages.enter()
+        onDispose { AerisImages.leave() }
+    }
 
     // NEXT / swipe up at the door: zoom into the door until the small sign-in screen fills the phone
     val openLogin = remember {
@@ -238,6 +329,11 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                     Animatable(s.t).animateTo(T_END, tween(950, easing = TRANSITION)) { s.t = value }
                     s.opened = true
                 }
+                // the title and the text under it travel to their place on the sign-in page while the page opens
+                scope.launch {
+                    delay(HEADER_DELAY_MS)
+                    headerP.animateTo(1f, HEADER_MOVE)
+                }
             }
         }
     }
@@ -246,6 +342,9 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
         {
             if (s.opened) {
                 s.opened = false
+                scope.launch {
+                    headerP.animateTo(0f, tween(750, easing = TRANSITION))
+                }
                 scope.launch {
                     Animatable(s.t).animateTo(T_STOP, tween(800, easing = TRANSITION)) { s.t = value }
                     s.speed = 0f
@@ -257,17 +356,17 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
         }
     }
 
+    // the rest of the pictures (far ahead / far behind the first frame): one by one, in the background
     LaunchedEffect(Unit) {
-        lo = withContext(Dispatchers.IO) { AerisImages.low(ctx) }
-        fade.animateTo(1f, tween(700))
-        delay(450)
-        reveal.animateTo(1f, tween(900, easing = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)))
+        for (i in AerisImages.ORDER) {
+            if (i in lo) continue
+            val b = withContext(Dispatchers.IO) { AerisImages.get(ctx, i) }
+            lo[i] = b
+        }
     }
-    val ready = lo != null
 
     // the sharp (2048 px) copy of the picture in front and the one after it
-    LaunchedEffect(ready) {
-        if (!ready) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         snapshotFlow { min(floor(s.t).toInt(), LAST) }.collectLatest { k ->
             val want = listOf(k, k + 1).filter { it in 0..LAST }
             for (i in hi.keys.toList()) if (i !in want) hi.remove(i)
@@ -279,8 +378,7 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     }
 
     // the loop: drift + the speed of the finger. It sleeps when the sign-in screen is open and nothing moves.
-    LaunchedEffect(ready) {
-        if (!ready) return@LaunchedEffect
+    LaunchedEffect(Unit) {
         var last = withFrameNanos { it }
         while (true) {
             if (s.atRest()) {
@@ -332,34 +430,32 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 }
             }
     ) {
-        val pics = lo
-        if (pics != null) {
-            Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }) {
-                drawDive(s.t, pics, hi)
-                // the soft shades of the page (top and bottom), fading away when the sign-in screen opens
-                val shade = 1f - smoothstep(10.2f, 10.8f, s.t)
-                if (shade > 0.01f) {
-                    drawRect(
-                        Brush.verticalGradient(
-                            listOf(Color(0xFF080E1A).copy(alpha = 0.42f * shade), Color.Transparent),
-                            startY = 0f, endY = size.height * 0.24f
-                        ),
-                        size = Size(size.width, size.height * 0.24f)
-                    )
-                    drawRect(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xFF060A14).copy(alpha = 0.6f * shade)),
-                            startY = size.height * 0.56f, endY = size.height
-                        ),
-                        topLeft = Offset(0f, size.height * 0.56f),
-                        size = Size(size.width, size.height * 0.44f)
-                    )
-                }
+        Canvas(Modifier.fillMaxSize()) {
+            drawDive(s.t, lo, hi)
+            // the soft shades of the page (top and bottom), fading away when the sign-in screen opens
+            val shade = 1f - smoothstep(10.2f, 10.8f, s.t)
+            if (shade > 0.01f) {
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF080E1A).copy(alpha = 0.50f * shade), Color.Transparent),
+                        startY = 0f, endY = size.height * 0.26f
+                    ),
+                    size = Size(size.width, size.height * 0.26f)
+                )
+                drawRect(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, Color(0xFF060A14).copy(alpha = 0.6f * shade)),
+                        startY = size.height * 0.56f, endY = size.height
+                    ),
+                    topLeft = Offset(0f, size.height * 0.56f),
+                    size = Size(size.width, size.height * 0.44f)
+                )
             }
         }
 
         // The sign-in screen inside the door of the last picture (it is there from the start, tiny, at the far end of the corridor): the screen is laid out like the full page and
         // scaled to the size of the door opening, which grows with the zoom until it fills the phone.
+        // Its own title / text are hidden (showHeader = false): the title and the text of DutiesHeader below take their place.
         run {
             val panel = AppStyle.bg(dark)
             Box(
@@ -386,23 +482,26 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                         scaleY = u
                     }
                 ) {
-                    LoginScreen(dark, onButtonCenter = onButtonCenter, background = {})
+                    LoginScreen(dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false)
                 }
             }
         }
 
-        if (pics != null && showCard) {
+        // "Duties" + the text under it: over the pictures from the first frame, then they travel to the sign-in page
+        DutiesHeader(dark = dark, progress = { headerP.value })
+
+        if (showCard) {
             NextCard(
+                dark = dark,
                 idx = nextIdx,
-                pics = pics,
+                pics = lo,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(20.dp)
                     .graphicsLayer {
-                        alpha = reveal.value * (1f - smoothstep(10.05f, 10.5f, s.t))
-                        translationY = (1f - reveal.value) * 16.dp.toPx()
+                        alpha = 1f - smoothstep(10.05f, 10.5f, s.t)
                     },
                 onClick = {
                     // at the last picture NEXT opens the sign-in page, before that it pushes forward
@@ -416,18 +515,114 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// the NEXT card (white, thumbnail + title + subtitle), without the arrow like the phone layout of the page
+// "Duties" + the text under it. They stand over the pictures from the first frame (top of the screen), and when the sign-in
+// page opens they travel to the place they have on that page (above the Google button). This block is laid out EXACTLY like the
+// bottom of LoginScreen (same paddings, same gaps, the button's height left empty), so where it lands is where the sign-in
+// page expects the title.
 // ---------------------------------------------------------------------------------------------
 @Composable
-private fun NextCard(idx: Int, pics: Array<ImageBitmap>, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
-    Box(
-        modifier
+private fun DutiesHeader(dark: Boolean, progress: () -> Float) {
+    val density = LocalDensity.current
+    val introTop = WindowInsets.statusBars.getTop(density) + with(density) { HEADER_INTRO_TOP.toPx() }
+    var finalTop by remember { mutableFloatStateOf(-1f) }
+
+    // dark theme: white all the way. Light theme: white over the pictures, dark on the light sign-in page.
+    val ink = Color(0xFF101114)
+    val p = if (dark) 0f else progress()
+    val titleColor = if (dark) Color.White else lerp(Color.White, ink, p)
+    val subColor = if (dark) Color.White.copy(alpha = 0.65f)
+    else lerp(Color.White.copy(alpha = 0.85f), ink.copy(alpha = 0.65f), p)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .padding(horizontal = LOGIN_PAD_H, vertical = LOGIN_PAD_V)
+    ) {
+        Spacer(Modifier.weight(1f))
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .onGloballyPositioned { finalTop = it.positionInRoot().y }
+                .graphicsLayer {
+                    val ft = finalTop
+                    if (ft < 0f) {
+                        alpha = 0f      // not measured yet (first frame)
+                    } else {
+                        translationY = (introTop - ft) * (1f - progress())
+                    }
+                }
+        ) {
+            SplitTitle(
+                text = stringResource(R.string.app_name),
+                delayMs = 40,
+                color = titleColor,
+                fontSize = LOGIN_TITLE_SIZE,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            Reveal(delayMs = 200) {
+                BasicText(
+                    stringResource(R.string.login_subtitle),
+                    style = TextStyle(color = subColor, fontSize = 17.sp)
+                )
+            }
+        }
+        Spacer(Modifier.height(LOGIN_GAP_ABOVE_BUTTON + LOGIN_BUTTON_H))
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// the NEXT card (thumbnail + title + subtitle), without the arrow like the phone layout of the page.
+// iOS 27 style (AppStyle.ios27, the default of the app): a flat card of the app's card color with the thin lit ring, big round corners,
+// grey secondary text and the soft press of the app's buttons. The liquid glass style keeps the white card of the page.
+// ---------------------------------------------------------------------------------------------
+@Composable
+private fun NextCard(
+    dark: Boolean,
+    idx: Int,
+    pics: Map<Int, ImageBitmap>,
+    modifier: Modifier,
+    onClick: () -> Unit
+) {
+    val ios = AppStyle.ios27
+    val shape = RoundedCornerShape(if (ios) 28.dp else 20.dp)
+
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 400f),
+        label = "nextPress"
+    )
+
+    val surface: Modifier = if (ios) {
+        Modifier
+            .shadow(
+                22.dp, shape, clip = false,
+                ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f)
+            )
+            .iosSurface(shape, AppStyle.card(dark), AppStyle.buttonRing(dark))
+    } else {
+        Modifier
             .shadow(18.dp, shape, clip = false)
             .background(Color.White, shape)
+    }
+    val labelInk = if (ios) AppStyle.secondaryText(dark) else Color(0xFF9AA1AD)
+    val titleInk = if (ios) (if (dark) Color.White else Color.Black) else Color(0xFF121418)
+    val subInk = if (ios) AppStyle.secondaryText(dark) else Color(0xFF6B7280)
+    val pad = if (ios) 10.dp else 12.dp
+
+    Box(
+        modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .then(surface)
             .clip(shape)
             .clickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 onClick = onClick
             )
@@ -435,31 +630,38 @@ private fun NextCard(idx: Int, pics: Array<ImageBitmap>, modifier: Modifier, onC
         Crossfade(targetState = idx, animationSpec = tween(160), label = "next") { i ->
             val pic = PICS.getOrNull(i) ?: SIGN_IN
             Row(
-                Modifier.fillMaxWidth().padding(12.dp),
+                Modifier.fillMaxWidth().padding(pad),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (ios) 14.dp else 12.dp)
             ) {
-                Image(
-                    bitmap = pics[min(i, LAST)],
-                    contentDescription = pic.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(64.dp, 52.dp).clip(RoundedCornerShape(13.dp))
-                )
-                Column(Modifier.weight(1f)) {
+                val thumbShape = RoundedCornerShape(if (ios) 18.dp else 13.dp)
+                val thumbSize = if (ios) Modifier.size(58.dp) else Modifier.size(64.dp, 52.dp)
+                val bmp = pics[min(i, LAST)]
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = pic.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = thumbSize.clip(thumbShape)
+                    )
+                } else {
+                    Box(thumbSize.clip(thumbShape).background(labelInk.copy(alpha = 0.25f)))
+                }
+                Column(Modifier.weight(1f).padding(end = if (ios) 6.dp else 0.dp)) {
                     BasicText(
                         "NEXT",
                         style = TextStyle(
-                            color = Color(0xFF9AA1AD), fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold, letterSpacing = 2.2.sp
+                            color = labelInk, fontSize = if (ios) 11.sp else 10.sp,
+                            fontWeight = FontWeight.SemiBold, letterSpacing = if (ios) 1.8.sp else 2.2.sp
                         )
                     )
                     BasicText(
                         pic.title,
-                        modifier = Modifier.padding(top = 6.dp),
+                        modifier = Modifier.padding(top = if (ios) 4.dp else 6.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
-                            color = Color(0xFF121418), fontSize = 15.sp, fontWeight = FontWeight.SemiBold
+                            color = titleInk, fontSize = if (ios) 17.sp else 15.sp, fontWeight = FontWeight.SemiBold
                         )
                     )
                     BasicText(
@@ -467,7 +669,7 @@ private fun NextCard(idx: Int, pics: Array<ImageBitmap>, modifier: Modifier, onC
                         modifier = Modifier.padding(top = 2.dp),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(color = Color(0xFF6B7280), fontSize = 11.sp)
+                        style = TextStyle(color = subInk, fontSize = if (ios) 13.sp else 11.sp)
                     )
                 }
             }
@@ -478,7 +680,7 @@ private fun NextCard(idx: Int, pics: Array<ImageBitmap>, modifier: Modifier, onC
 // ---------------------------------------------------------------------------------------------
 // drawing: the three nested pictures (same as main() of the page's shader)
 // ---------------------------------------------------------------------------------------------
-private fun DrawScope.drawDive(tIn: Float, lo: Array<ImageBitmap>, hi: Map<Int, ImageBitmap>) {
+private fun DrawScope.drawDive(tIn: Float, lo: Map<Int, ImageBitmap>, hi: Map<Int, ImageBitmap>) {
     val w = size.width
     val h = size.height
     val s0 = max(w, h)
@@ -490,7 +692,7 @@ private fun DrawScope.drawDive(tIn: Float, lo: Array<ImageBitmap>, hi: Map<Int, 
     for (i in 0..2) {
         val idx = k + i
         if (idx > LAST) break
-        val bmp = hi[idx] ?: lo[idx]
+        val bmp = hi[idx] ?: lo[idx] ?: continue   // a far picture not decoded yet: nothing is drawn for it
         val sz = s0 * zoom * LAYER_SCALE[i]
         val left = (w - sz) / 2f
         val top = (h - sz) / 2f
