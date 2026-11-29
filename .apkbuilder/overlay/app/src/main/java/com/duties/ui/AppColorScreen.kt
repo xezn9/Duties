@@ -196,11 +196,18 @@ private fun AppColorShelf(dark: Boolean, onClose: () -> Unit) {
             // the background: the snowy "dive" scene (FrostBackground.kt). The wheel drives it: the first color is the
             // start of the dive, the last color its end. The dotted background is only used when the pictures are not
             // on the phone (first launch without internet): otherwise the colors of the sky show at once, then the scene.
-            if (FrostAssets.status != FrostAssets.Status.Ready) DotBackground(dots, dark)
-            FrostBackground(
-                progress = { s / (n - 1).coerceAtLeast(1) },
-                dark = dark
-            )
+            if (AppStyle.ios27) {
+                // iOS 27 style: the snowy temple scene. The dotted background is only the fallback while the pictures
+                // are not on the phone yet (first launch without internet).
+                if (FrostAssets.status != FrostAssets.Status.Ready) DotBackground(dots, dark)
+                FrostBackground(
+                    progress = { s / (n - 1).coerceAtLeast(1) },
+                    dark = dark
+                )
+            } else {
+                // Liquid Glass style: the dotted background of the style
+                DotBackground(dots, dark)
+            }
             Emerge(delayMs = 120, modifier = Modifier.fillMaxSize()) {
                 Leave(start = 0.2f, modifier = Modifier.fillMaxSize()) {
                     Canvas(Modifier.fillMaxSize()) {
