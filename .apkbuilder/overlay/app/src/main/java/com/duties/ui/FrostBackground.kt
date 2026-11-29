@@ -11,6 +11,7 @@ import android.graphics.Shader
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -20,6 +21,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
@@ -28,6 +31,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.lang.ref.SoftReference
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -151,7 +159,7 @@ private val SCENE_FILES = listOf(
 )
 
 // ---------------------------------------------------------------------------------------------
-// loading: only the middle strip of every picture, at full resolution
+// loading: only the middle strip of every picture, at full resolution (3 pictures at the same time)
 // ---------------------------------------------------------------------------------------------
 private fun loadLayers(ctx: Context, w: Int, h: Int): Map<String, FrostAssets.Region> {
     // the frame of the HTML: 16:9, at least as wide as the screen and as tall as the screen
@@ -163,17 +171,77 @@ private fun loadLayers(ctx: Context, w: Int, h: Int): Map<String, FrostAssets.Re
     val b = (0.5f + vis / 2f + pad).coerceAtMost(1f)
     // the lake is drawn at scale 0.8 at the beginning: it needs a wider strip
     val lakeHalf = (vis / 2f / 0.8f + pad * 2f).coerceAtMost(0.5f)
-    val out = HashMap<String, FrostAssets.Region>()
-    for (name in SCENE_FILES) {
-        val r = try {
-            if (name == "lake") FrostAssets.region(ctx, name, 0.5f - lakeHalf, 0.5f + lakeHalf, fH.toInt())
-            else FrostAssets.region(ctx, name, a, b, fH.toInt())
-        } catch (_: Throwable) {
-            null                                     // (out of memory, bad file...) the layer is just skipped
+    val pool = Executors.newFixedThreadPool(3)
+    try {
+        val jobs = SCENE_FILES.map { name ->
+            pool.submit(Callable<FrostAssets.Region?> {
+                try {
+                    if (name == "lake") FrostAssets.region(ctx, name, 0.5f - lakeHalf, 0.5f + lakeHalf, fH.toInt())
+                    else FrostAssets.region(ctx, name, a, b, fH.toInt())
+                } catch (_: Throwable) {
+                    null                             // (out of memory, bad file...) the layer is just skipped
+                }
+            })
         }
-        if (r != null) out[name] = r
+        val out = HashMap<String, FrostAssets.Region>()
+        SCENE_FILES.forEachIndexed { i, name -> jobs[i].get()?.let { out[name] = it } }
+        return out
+    } finally {
+        pool.shutdown()
     }
-    return out
+}
+
+/**
+ * The decoded pictures of the scene, prepared in the background when the app starts (and right after the
+ * download), so the color page shows the scene at once. They are kept with a SoftReference: if the phone
+ * needs the memory they are dropped and decoded again the next time the page opens.
+ */
+object FrostScene {
+    private val loadLock = Any()
+    @Volatile private var ref: SoftReference<Map<String, FrostAssets.Region>>? = null
+    @Volatile private var cw = 0
+    @Volatile private var ch = 0
+    private val warming = AtomicBoolean(false)
+
+    private fun fits(w: Int, h: Int) = cw > 0 && abs(w - cw) <= cw * 0.1f && abs(h - ch) <= ch * 0.1f
+
+    /** The prepared pictures for this screen, or null (never waits). */
+    fun cached(ctx: Context): Map<String, FrostAssets.Region>? {
+        val dm = ctx.resources.displayMetrics
+        val m = ref?.get() ?: return null
+        return if (fits(dm.widthPixels, dm.heightPixels)) m else null
+    }
+
+    /** The pictures for a [w] x [h] screen: from the cache, or decoded now (waits if the warm-up is still running). */
+    fun obtain(ctx: Context, w: Int, h: Int): Map<String, FrostAssets.Region> = synchronized(loadLock) {
+        val m = ref?.get()
+        if (m != null && fits(w, h)) return m
+        val out = loadLayers(ctx.applicationContext, w, h)
+        cw = w
+        ch = h
+        ref = SoftReference(out)
+        out
+    }
+
+    /** Prepares the pictures in the background (does nothing when they are not downloaded yet or already prepared). */
+    fun warmUp(ctx: Context) {
+        val app = ctx.applicationContext
+        if (!FrostAssets.isReady(app) || cached(app) != null) return
+        if (!warming.compareAndSet(false, true)) return
+        Thread({
+            try {
+                Thread.sleep(1200)                   // let the app finish starting first
+                val dm = app.resources.displayMetrics
+                obtain(app, dm.widthPixels, dm.heightPixels)
+            } catch (_: Throwable) {
+            } finally {
+                warming.set(false)
+            }
+        }, "frost-warmup").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }.start()
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -295,14 +363,17 @@ private fun drawScene(
 // ---------------------------------------------------------------------------------------------
 /**
  * The scene as a full-size background. [progress] = 0..1, how far the dive is (read while drawing, so it
- * follows the color wheel every frame with no recomposition). It shows nothing until FrostAssets has the pictures
- * and they are decoded (the page keeps its old background meanwhile); then it fades in and calls [onShown].
+ * follows the color wheel every frame with no recomposition).
+ *
+ * When the pictures are already prepared (FrostScene.warmUp) the scene is there from the first frame. Otherwise the
+ * colors of the sky are shown at once (never a black page) and the scene fades in as soon as it is decoded.
+ * Calls [onShown] when the scene is on the screen.
  */
 @Composable
 fun FrostBackground(progress: () -> Float, dark: Boolean, onShown: () -> Unit = {}) {
     val ctx = LocalContext.current
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
-    var layers by remember { mutableStateOf<Map<String, FrostAssets.Region>?>(null) }
+    var layers by remember { mutableStateOf<Map<String, FrostAssets.Region>?>(FrostScene.cached(ctx)) }
     val ready = FrostAssets.status == FrostAssets.Status.Ready
 
     // the first download failed (no internet at that time)? this tries again every time the page opens
@@ -313,18 +384,27 @@ fun FrostBackground(progress: () -> Float, dark: Boolean, onShown: () -> Unit = 
         if (layers != null) return@LaunchedEffect
         val w = boxSize.width
         val h = boxSize.height
-        layers = withContext(Dispatchers.IO) { loadLayers(ctx, w, h) }
+        layers = withContext(Dispatchers.IO) { FrostScene.obtain(ctx, w, h) }
     }
 
-    val appear = remember { Animatable(0f) }
+    val appear = remember { Animatable(if (layers != null) 1f else 0f) }
     LaunchedEffect(layers) {
         if (layers != null) {
-            appear.animateTo(1f, tween(900))
+            if (appear.value < 1f) appear.animateTo(1f, tween(350))
             onShown()
         }
     }
 
     Box(Modifier.fillMaxSize().onSizeChanged { boxSize = it }) {
+        if (ready) {
+            // the colors of the sky, at once (instead of a black page) until the scene is drawn over it
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(0xFFB4BDEC), Color(0xFFD9D8F5), Color(0xFFCDD0F3))))
+                    .then(if (dark) Modifier.background(Color(0x940A0B14)) else Modifier)
+            )
+        }
         val ls = layers
         if (ls != null && ls.isNotEmpty()) {
             Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }) {

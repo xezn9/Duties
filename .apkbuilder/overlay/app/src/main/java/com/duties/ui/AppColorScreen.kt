@@ -194,13 +194,12 @@ private fun AppColorShelf(dark: Boolean, onClose: () -> Unit) {
         // ---- the scene: dotted background + books. The glass of the controls refracts all of it.
         Box(Modifier.fillMaxSize().layerBackdrop(sceneBackdrop)) {
             // the background: the snowy "dive" scene (FrostBackground.kt). The wheel drives it: the first color is the
-            // start of the dive, the last color its end. Until the pictures are downloaded / ready the dotted background stays.
-            var frostShown by remember { mutableStateOf(false) }
-            if (!frostShown) DotBackground(dots, dark)
+            // start of the dive, the last color its end. The dotted background is only used when the pictures are not
+            // on the phone (first launch without internet): otherwise the colors of the sky show at once, then the scene.
+            if (FrostAssets.status != FrostAssets.Status.Ready) DotBackground(dots, dark)
             FrostBackground(
                 progress = { s / (n - 1).coerceAtLeast(1) },
-                dark = dark,
-                onShown = { frostShown = true }
+                dark = dark
             )
             Emerge(delayMs = 120, modifier = Modifier.fillMaxSize()) {
                 Leave(start = 0.2f, modifier = Modifier.fillMaxSize()) {

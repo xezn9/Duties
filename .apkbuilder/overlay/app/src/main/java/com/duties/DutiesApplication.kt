@@ -34,6 +34,8 @@ class DutiesApplication : Application() {
         // the pictures of the app-color background: downloaded ONCE from GitHub (frost_images.zip) on the first launch,
         // kept inside the app, then read from the phone (see FrostAssets.kt; the GitHub link is at the top of that file)
         runCatching { com.duties.ui.FrostAssets.start(this) }
+        // ...and when they are already there, they are decoded in the background (low priority), ready for the color page
+        runCatching { com.duties.ui.FrostScene.warmUp(this) }
         // animation speed: phone on 1.0x -> the app's animations run at 0.5x; phone on 0.5x -> unchanged
         runCatching { AnimationSpeed.install(this) }
         // the notification channel of the chat pushes (FCM)

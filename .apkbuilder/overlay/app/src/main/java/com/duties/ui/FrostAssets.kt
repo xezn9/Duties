@@ -115,7 +115,13 @@ object FrostAssets {
                         }
                     }
                 }
-                if (ok) lastError = null
+                if (ok) {
+                    lastError = null
+                    try {
+                        FrostScene.warmUp(app)       // decode the pictures now, so the color page opens with the scene already there
+                    } catch (_: Throwable) {
+                    }
+                }
                 progress = if (ok) 1f else 0f
                 status = if (ok) Status.Ready else Status.Failed
             } finally {
