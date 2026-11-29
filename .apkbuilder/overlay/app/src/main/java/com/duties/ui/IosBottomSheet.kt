@@ -55,6 +55,16 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedScroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedScroll.NestedScrollSource
+import androidx.compose.ui.input.nestedScroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.CoroutineStart
 import com.duties.R
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -68,6 +78,8 @@ import kotlin.math.roundToInt
  *   - drag it UP (by the grabber, the header or anywhere on it) and it grows to the full height, edge to edge, with
  *     the same spring as iOS; drag it down and it goes back to the half height; drag it down more (or fling it)
  *     and it closes. A tap on the dark area above it closes it too, and so does the Back button;
+ *   - when the content is taller than the sheet it scrolls (finger up: the sheet grows first, then the content moves;
+ *     finger down: the content goes back first, then the sheet goes down) — see the nested scroll below;
  *   - the content (header, cards...) is given by the caller; the grabber is drawn here.
  *
  * The sheet always has the iOS look (flat, solid): it does not change with the glass style of the app.
@@ -126,8 +138,8 @@ internal fun SheetCloseButton(dark: Boolean, onClick: () -> Unit) {
 /**
  * [visible] = true opens it (it springs up), false closes it (it slides down). [onDismiss] is called when the person
  * closes it (a tap outside, Back, a drag down): the caller sets [visible] to false. [content] is what is inside the
- * sheet, under the grabber (it is laid out in a Column with 16.dp at the sides; it may be taller than the half
- * height: the rest is cut off and comes in when the sheet grows).
+ * sheet, under the grabber (it is laid out in a scrolling Column with 16.dp at the sides; it may be taller than the half
+ * height: the rest comes in when the sheet grows, and when the sheet is full the content scrolls).
  */
 @Composable
 internal fun IosBottomSheet(
@@ -176,10 +188,10 @@ internal fun IosBottomSheet(
                 .pointerInput(Unit) { detectTapGestures { onDismiss() } }
         )
 
-        // ---- drag: up = grows to full, down = back to half or closes (with the speed of the finger)
-        val dragState = rememberDraggableState { d ->
-            scope.launch { top.snapTo((top.value + d).coerceIn(full, hidden)) }
-        }
+        // ---- drag: up = grows to full, down = back to half or closes (with the speed of the finger).
+        // The content scrolls (verticalScroll below) and the sheet follows the finger through NESTED SCROLL:
+        //   - finger up   : the sheet grows first; when it is full, the content scrolls (so the last rows can be reached);
+        //   - finger down : the content scrolls back first; when it is at its top, the sheet goes down / closes.
         val settle: (Float) -> Unit = { v ->
             scope.launch {
                 val projected = top.value + v * 0.16f
@@ -189,6 +201,46 @@ internal fun IosBottomSheet(
                 } else {
                     val target = if (abs(projected - full) < abs(projected - medium)) full else medium
                     top.animateTo(target, spring(dampingRatio = 0.86f, stiffness = 380f), initialVelocity = v)
+                }
+            }
+        }
+        val settleNow by rememberUpdatedState(settle)
+        val scrollState = rememberScrollState()
+        val sheetScroll = remember(scrollState, full, hidden) {
+            object : NestedScrollConnection {
+                private fun moveSheet(to: Float) {
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) { top.snapTo(to) }
+                }
+
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    val dy = available.y
+                    if (source == NestedScrollSource.UserInput && dy < 0f && top.value > full) {
+                        val next = (top.value + dy).coerceAtLeast(full)
+                        val used = next - top.value
+                        moveSheet(next)
+                        return Offset(0f, used)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    val dy = available.y
+                    if (source == NestedScrollSource.UserInput && dy > 0f) {
+                        val next = (top.value + dy).coerceAtMost(hidden)
+                        val used = next - top.value
+                        moveSheet(next)
+                        return Offset(0f, used)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    // the sheet is between full and the bottom: it settles (half / full / closed) with the speed of the finger
+                    if (top.value > full + 0.5f) {
+                        settleNow(available.y)
+                        return available
+                    }
+                    return Velocity.Zero
                 }
             }
         }
@@ -212,17 +264,14 @@ internal fun IosBottomSheet(
                 .background(sheetColor)
                 .border(0.8.dp, fg.copy(alpha = 0.08f), shape)
                 .pointerInput(Unit) { detectTapGestures { } }          // taps on the sheet do not close it
-                .draggable(
-                    state = dragState,
-                    orientation = Orientation.Vertical,
-                    onDragStopped = { v -> settle(v) }
-                )
+                .nestedScroll(sheetScroll)
         ) {
-            // taller than the box when it is at half height: the rest is cut off (and comes in when the sheet grows)
+            // taller than the box when it is at half height: the rest comes in when the sheet grows, and when it is full
+            // the content scrolls, so everything inside can be reached
             Column(
                 Modifier
-                    .fillMaxWidth()
-                    .wrapContentHeight(Alignment.Top, unbounded = true)
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
                     .padding(horizontal = 16.dp)
             ) {
                 // grabber
@@ -236,6 +285,8 @@ internal fun IosBottomSheet(
                     )
                 }
                 content()
+                // the bottom of the screen (the navigation bar) when the sheet is full height
+                Spacer(Modifier.height(with(density) { navBottom.toDp() }))
             }
         }
     }
