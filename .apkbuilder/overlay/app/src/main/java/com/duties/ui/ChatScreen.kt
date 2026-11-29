@@ -192,7 +192,9 @@ internal fun ChatMorph(
     myPhoto: Bitmap?,
     channels: ChannelsState,
     onClose: () -> Unit,
-    onDismissed: () -> Unit
+    onDismissed: () -> Unit,
+    /** The menu > مغادرة القناة was tapped: the host shows the "are you sure?" dialog and does the leaving. */
+    onLeaveRequest: (Channel) -> Unit = {}
 ) {
     val p = remember { Animatable(0f) }
     var shown by remember { mutableStateOf<ChatTarget?>(null) }
@@ -296,6 +298,7 @@ internal fun ChatMorph(
                         jumpReady = editPush.request == null,
                         onJumpConsumed = { pendingJump = null },
                         onAvatarClick = openProfile,
+                        onLeave = { onLeaveRequest(live) },
                         onHeaderClick = { r ->
                             if (editPush.request == null && profile == null) {
                                 focus.clearFocus()
@@ -338,7 +341,8 @@ private fun ChatContent(
     jumpReady: Boolean,
     onJumpConsumed: () -> Unit,
     onAvatarClick: (ProfileTarget) -> Unit,
-    onHeaderClick: (Rect) -> Unit
+    onHeaderClick: (Rect) -> Unit,
+    onLeave: () -> Unit = {}
 ) {
     val fg = if (dark) Color.White else Color(0xFF101114)
     val sub = if (dark) Color(0xFFB0B3B8) else Color(0xFF55586A)
@@ -541,6 +545,28 @@ private fun ChatContent(
         }
     }
 
+    // menu > إلى البداية / إلى النهاية: 1 = scroll to the first message, 2 = to the last one (0 = nothing to do).
+    // It waits until the window of messages that was asked for has arrived (the oldest page for 1, the newest for 2).
+    var menuJump by remember { mutableIntStateOf(0) }
+    LaunchedEffect(menuJump, reversed, chat.windowIsStart, chat.atStart) {
+        when (menuJump) {
+            1 -> {
+                if (chat.atStart && !chat.windowIsStart) return@LaunchedEffect
+                if (reversed.isEmpty() && !chat.loaded) return@LaunchedEffect
+                delay(60)
+                // the list is upside down: the oldest message is the LAST item; the list stops there, so it lands at the top
+                listState.animateScrollToItem((reqCount + reversed.lastIndex).coerceAtLeast(0))
+                menuJump = 0
+            }
+            2 -> {
+                if (chat.windowIsStart) return@LaunchedEffect
+                delay(60)
+                listState.animateScrollToItem(0)
+                menuJump = 0
+            }
+        }
+    }
+
     // ---------------- the gear button: the settings sheet (ChatMenuSheet.kt) + search for a message (ChatSearch.kt)
     var menuOpen by remember { mutableStateOf(false) }
     // "خلفية المحادثة" row of the menu: the menu closes first, then the background picker (ChatBackgroundSheet.kt) comes up
@@ -625,7 +651,10 @@ private fun ChatContent(
             }
             // a new message: the list stays at the bottom (no scroll animation: the message grows in by itself)
             LaunchedEffect(last?.id) {
-                if (last != null && (listState.firstVisibleItemIndex <= 2 || last.uid == uid)) {
+                // (not while the window shows the FIRST messages of the channel: the menu scrolls there by itself)
+                if (last != null && !chat.atStart && !chat.windowIsStart &&
+                    (listState.firstVisibleItemIndex <= 2 || last.uid == uid)
+                ) {
                     listState.scrollToItem(0)
                 }
             }
@@ -1127,9 +1156,22 @@ private fun ChatContent(
             onDismiss = { menuOpen = false },
             onItem = { item ->
                 menuOpen = false
-                // the search and the background do something; the other options are empty for now (they just close the sheet)
-                if (item == ChatMenuItem.Search) searching = true
-                if (item == ChatMenuItem.Background) bgRequested = true
+                when (item) {
+                    ChatMenuItem.Search -> searching = true
+                    ChatMenuItem.Background -> bgRequested = true
+                    // to the first message: when the channel has more than one window of messages, the oldest ones are loaded first
+                    ChatMenuItem.ToStart -> {
+                        if (!chat.hasFullHistory || chat.windowIsStart) chat.showStart()
+                        menuJump = 1
+                    }
+                    // to the last message: back to the newest window if the oldest one was shown
+                    ChatMenuItem.ToEnd -> {
+                        chat.showEnd()
+                        menuJump = 2
+                    }
+                    // leave the channel: the host asks "are you sure?" (iOS 27 alert) and then leaves and closes the chat
+                    ChatMenuItem.Leave -> onLeave()
+                }
             }
         )
 
