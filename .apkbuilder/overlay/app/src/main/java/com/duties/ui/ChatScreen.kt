@@ -72,6 +72,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -1537,13 +1540,32 @@ private fun ChatBackground(dark: Boolean, modifier: Modifier = Modifier) {
             ?: ChatWallpapers.bitmap(wallpaperCtx, wallpaper, wallpaperWidth)
             ?: picture
     }
+    // the blur toggle of the picker (menu > خلفية المحادثة): the wallpaper becomes soft. Android 12+ blurs with RenderEffect;
+    // older phones show a shrunk copy stretched back (ChatWallpapers.softened). The picture is enlarged a little while it is
+    // blurred so the blurred edges never show a transparent border at the sides of the screen.
+    val blurOn = ChatWallpapers.blur
+    val blurRadius by animateFloatAsState(if (blurOn) 26f else 0f, tween(320), label = "chatWallpaperBlur")
+    val modern = android.os.Build.VERSION.SDK_INT >= 31
+    val grow = blurRadius / 26f
     Crossfade(targetState = picture, modifier = modifier, animationSpec = tween(220), label = "chatWallpaper") { b ->
         if (b != null) {
+            val shown = if (!modern && blurOn) remember(b) { ChatWallpapers.softened(b) } else b
             Image(
-                bitmap = b,
+                bitmap = shown,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                filterQuality = if (!modern && blurOn) FilterQuality.High else FilterQuality.Low,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val z = 1f + 0.14f * grow
+                        scaleX = z
+                        scaleY = z
+                    }
+                    .then(
+                        if (modern && blurRadius > 0.5f) Modifier.blur(blurRadius.dp, BlurredEdgeTreatment.Unbounded)
+                        else Modifier
+                    )
             )
         }
     }

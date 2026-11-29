@@ -3,6 +3,10 @@ package com.duties.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -47,6 +52,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duties.R
+import kotlinx.coroutines.launch
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.catalog.components.LiquidToggle
 
 /*
  * ChatBackgroundSheet.kt — what the "خلفية المحادثة" row of the chat menu opens: a second bottom sheet with exactly
@@ -54,12 +63,11 @@ import com.duties.R
  * drag down / X / tap outside / Back to close).
  *
  *   - header: the title, a small line under it, and the round X at the other end;
- *   - a grid of 3 columns: the first tile = the normal background of the chat, then the wallpapers of ChatWallpapers.kt
- *     (downloaded from GitHub while the app runs and kept on the phone);
+ *   - a card with the liquid switch "تمويه الخلفية": ON = the wallpaper is shown blurred in every chat (ChatWallpapers.blur);
+ *   - a grid of 3 columns: the first tile = the normal background of the chat, then the 5 wallpapers of ChatWallpapers.kt
+ *     (they are inside the app, nothing is downloaded);
  *   - tap a tile = that wallpaper is used at once in every chat (you can see it change behind the sheet); the chosen
- *     tile has an accent ring and a check mark;
- *   - while the pictures are still downloading, grey placeholders and a progress line are shown; when the download
- *     failed (no internet) there is a "try again" button.
+ *     tile has an accent ring and a check mark.
  */
 
 private const val THUMB_WIDTH_PX = 300
@@ -78,8 +86,19 @@ internal fun ChatBackgroundSheet(
     val line = fg.copy(alpha = 0.12f)
     val accent = AppAccent.pick(Color(0xFF0A84FF))
 
-    // the pictures are normally downloaded when the app starts; if that failed (no internet) try again now
-    LaunchedEffect(visible) { if (visible) ChatWallpapers.start(ctx) }
+    // "import a wallpaper from the phone": the system photo picker (no permission needed); the picture is copied into the app
+    val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            importing = true
+            scope.launch {
+                val ok = ChatWallpapers.importFrom(ctx, uri)
+                importing = false
+                if (!ok) Toast.makeText(ctx, ctx.getString(R.string.chat_bg_import_failed), Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     IosBottomSheet(visible = visible, dark = dark, onDismiss = onDismiss) {
         // header: title + line (right), X (left)
@@ -117,18 +136,111 @@ internal fun ChatBackgroundSheet(
         )
         Spacer(Modifier.height(24.dp))
 
+        // the blur switch: a soft card, the liquid toggle at the far end (it refracts the card behind it)
+        val toggleBackdrop = rememberLayerBackdrop()
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(22.dp))
+        ) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .layerBackdrop(toggleBackdrop)
+                    .background(IosSheetColors.card(dark))
+            )
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    BasicText(
+                        stringResource(R.string.chat_bg_blur),
+                        maxLines = 1,
+                        style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    BasicText(
+                        stringResource(R.string.chat_bg_blur_sub),
+                        maxLines = 1,
+                        style = TextStyle(color = sub, fontSize = 13.sp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                LiquidToggle(
+                    selected = { ChatWallpapers.blur },
+                    onSelect = { ChatWallpapers.setBlur(ctx, it) },
+                    backdrop = toggleBackdrop,
+                    dark = dark
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        // the import button: same card as the switch above
+        var importPressed by remember { mutableStateOf(false) }
+        val importScale by animateFloatAsState(
+            if (importPressed) 0.97f else 1f,
+            spring(dampingRatio = 0.7f, stiffness = 500f),
+            label = "importButtonScale"
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scaleX = importScale
+                    scaleY = importScale
+                }
+                .clip(RoundedCornerShape(22.dp))
+                .background(IosSheetColors.card(dark))
+                .pointerInput(importing) {
+                    detectTapGestures(
+                        onPress = {
+                            importPressed = true
+                            tryAwaitRelease()
+                            importPressed = false
+                        },
+                        onTap = {
+                            if (!importing) {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
+                        }
+                    )
+                }
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                BasicText(
+                    stringResource(R.string.chat_bg_import),
+                    maxLines = 1,
+                    style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                )
+                Spacer(Modifier.height(2.dp))
+                BasicText(
+                    stringResource(if (importing) R.string.chat_bg_importing else R.string.chat_bg_import_sub),
+                    maxLines = 1,
+                    style = TextStyle(color = sub, fontSize = 13.sp)
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier.size(38.dp).clip(CircleShape).background(accent.copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                GlyphIcon(R.drawable.ios_photo, accent, 22.dp)
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+
         val names = ChatWallpapers.names
         val chosen = ChatWallpapers.selected
-        val status = ChatWallpapers.status
 
-        // the first tile is the normal background; then the wallpapers (or grey placeholders until they are there)
+        // the first tile is the normal background; then the wallpapers
         val tiles = ArrayList<Tile>()
         tiles.add(Tile(null))
-        if (names.isNotEmpty()) {
-            names.forEach { tiles.add(Tile(it)) }
-        } else {
-            repeat(5) { tiles.add(Tile(null, loading = true)) }
-        }
+        names.forEach { tiles.add(Tile(it)) }
 
         tiles.chunked(3).forEachIndexed { rowIndex, rowTiles ->
             if (rowIndex > 0) Spacer(Modifier.height(12.dp))
@@ -136,66 +248,14 @@ internal fun ChatBackgroundSheet(
                 rowTiles.forEach { t ->
                     WallpaperTile(
                         tile = t,
-                        selected = !t.loading && t.name == chosen,
+                        selected = t.name == chosen,
                         dark = dark,
                         accent = accent,
                         modifier = Modifier.weight(1f),
-                        onClick = { if (!t.loading) ChatWallpapers.select(ctx, t.name) }
+                        onClick = { ChatWallpapers.select(ctx, t.name) }
                     )
                 }
                 repeat(3 - rowTiles.size) { Spacer(Modifier.weight(1f)) }
-            }
-        }
-
-        // the pictures are not (all) on the phone: the progress of the download, or the "try again" button
-        if (names.isEmpty() || status == ChatWallpapers.Status.Failed || status == ChatWallpapers.Status.Downloading) {
-            Spacer(Modifier.height(24.dp))
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (status == ChatWallpapers.Status.Failed) {
-                    BasicText(
-                        stringResource(R.string.chat_bg_failed),
-                        modifier = Modifier.fillMaxWidth(),
-                        style = TextStyle(color = sub, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .background(AppStyle.dialogButton(dark))
-                            .pointerInput(Unit) { detectTapGestures { ChatWallpapers.start(ctx) } }
-                            .padding(horizontal = 26.dp, vertical = 12.dp)
-                    ) {
-                        BasicText(
-                            stringResource(R.string.chat_bg_retry),
-                            maxLines = 1,
-                            style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        )
-                    }
-                } else {
-                    val percent = (ChatWallpapers.progress * 100f).toInt().coerceIn(0, 100)
-                    BasicText(
-                        stringResource(R.string.chat_bg_downloading, percent),
-                        modifier = Modifier.fillMaxWidth(),
-                        style = TextStyle(color = sub, fontSize = 15.sp, textAlign = TextAlign.Center)
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 40.dp)
-                            .height(4.dp)
-                            .clip(CircleShape)
-                            .background(fg.copy(alpha = 0.12f))
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(fraction = (percent / 100f).coerceIn(0.03f, 1f))
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(accent)
-                        )
-                    }
-                }
             }
         }
         Spacer(Modifier.height(40.dp))
