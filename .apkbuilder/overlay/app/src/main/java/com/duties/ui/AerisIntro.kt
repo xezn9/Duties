@@ -52,6 +52,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -67,6 +68,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -174,6 +176,7 @@ private val LAYER_SCALE = floatArrayOf(1f, 0.5f, 0.25f)
 // the title + text: where they stand over the pictures (distance under the status bar) and how they travel to the sign-in page
 private val HEADER_INTRO_TOP = 56.dp
 private const val HEADER_DELAY_MS = 120L
+private val LOGIN_BLUR = 6.dp     // blur of the sign-in picture once the page is open
 private const val BUTTON_DELAY_MS = 620L
 private val BUTTON_ENTER = spring<Float>(dampingRatio = 0.72f, stiffness = 110f)
 private val HEADER_MOVE = spring<Float>(dampingRatio = 0.86f, stiffness = 130f)
@@ -272,6 +275,10 @@ private class DiveState {
     /** true when the sign-in page fills the phone */
     var opened = false
 
+    /** The dive does not stop at the door: when it gets there by itself the sign-in page opens (see the loop). Off after the person came back from the sign-in page. */
+    var autoOpen = true
+    var arrived = false
+
     fun push(delta: Float) {
         if (delta == 0f || locked) return
         speed = (speed + delta).coerceIn(-MAX_SPEED, MAX_SPEED)
@@ -290,12 +297,25 @@ private class DiveState {
         if (nt >= T_STOP) {
             nt = T_STOP
             if (speed > 0f) speed = 0f
+            if (autoOpen && dir == 1) arrived = true     // got to the door: keep going, into the sign-in page
         } else if (nt <= 0f) {
             nt = 0f
             if (speed < 0f) speed = 0f
         }
+        if (nt < 9f) autoOpen = true      // went back into the pictures: forward again will open the page again
         t = nt
     }
+}
+
+/** The door opening of picture 11 on the screen at dive time [t]: the nested square minus the frame (the frame insets fade into a small overshoot at the end, so no strip of the picture is left at the edges). */
+private fun windowRect(w: Float, h: Float, t: Float): Rect {
+    val side = max(w, h) * windowScale(t)
+    val m = 1f - 2f * smoothstep(10.4f, 11f, t)
+    val l = w / 2f - side / 2f + side * WIN_L * m
+    val r = w / 2f + side / 2f - side * WIN_R * m
+    val tp = h / 2f - side / 2f + side * WIN_T * m
+    val b = h / 2f + side / 2f - side * WIN_B * m
+    return Rect(l, tp, r, b)
 }
 
 /** Size of the sign-in window relative to the screen layout: the nested square of picture 11 (0.5 of picture 10). */
@@ -359,6 +379,7 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
         {
             if (s.opened) {
                 s.opened = false
+                s.autoOpen = false
                 scope.launch {
                     headerP.animateTo(0f, tween(750, easing = TRANSITION))
                 }
@@ -410,6 +431,10 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
             val dt = ((now - last) / 1e9f).coerceIn(0.001f, 0.1f)
             last = now
             s.step(dt)
+            if (s.arrived) {
+                s.arrived = false
+                openLogin()
+            }
         }
     }
 
@@ -473,64 +498,84 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
             }
         }
 
-        // The sign-in screen inside the door of the last picture (it is there from the start, tiny, at the far end of the corridor): the screen is laid out like the full page and
-        // scaled to the size of the door opening, which grows with the zoom until it fills the phone.
+        // The sign-in screen inside the door of the last picture. Two layers:
+        //  1. the sign-in picture (+ soft shades) filling the door opening. When the page opens (t 10.6 -> 11) this layer gets a light blur.
+        //  2. the sign-in screen itself (laid out like the full page, scaled to the door opening, which grows with the zoom until it
+        //     fills the phone), clipped to the same opening.
         // Its own title / text are hidden (showHeader = false): the title and the text of DutiesHeader below take their place.
-        run {
-            val panel = AppStyle.bg(dark)
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val side = max(size.width, size.height) * windowScale(s.t)
-                        // the frame insets fade into a small overshoot, so no strip of the picture is left at the edges
-                        val m = 1f - 2f * smoothstep(10.4f, 11f, s.t)
-                        val l = size.width / 2f - side / 2f + side * WIN_L * m
-                        val r = size.width / 2f + side / 2f - side * WIN_R * m
-                        val tp = size.height / 2f - side / 2f + side * WIN_T * m
-                        val b = size.height / 2f + side / 2f - side * WIN_B * m
-                        if (r - l > 2f && b - tp > 2f) {
-                            val bg = lo[AerisImages.BG]
-                            if (bg != null) {
-                                // the sign-in picture fills the door opening (it is the next picture of the dive)
-                                drawImage(
-                                    bg,
-                                    srcOffset = IntOffset.Zero,
-                                    srcSize = IntSize(bg.width, bg.height),
-                                    dstOffset = IntOffset(l.roundToInt(), tp.roundToInt()),
-                                    dstSize = IntSize((r - l).roundToInt().coerceAtLeast(1), (b - tp).roundToInt().coerceAtLeast(1)),
-                                    filterQuality = FilterQuality.Medium
-                                )
-                                // soft shades so the title, the text and the button read well on the picture
+        val panel = AppStyle.bg(dark)
+        val blurMax = with(LocalDensity.current) { LOGIN_BLUR.toPx() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    // light blur of the picture, growing while the sign-in page opens (Android 12+; below that only the extra shade)
+                    renderEffect = blurEffect(blurMax * smoothstep(10.6f, 11f, s.t), TileMode.Clamp)
+                }
+                .drawBehind {
+                    val rc = windowRect(size.width, size.height, s.t)
+                    val l = rc.left
+                    val r = rc.right
+                    val tp = rc.top
+                    val b = rc.bottom
+                    if (r - l > 2f && b - tp > 2f) {
+                        val bg = lo[AerisImages.BG]
+                        if (bg != null) {
+                            // the sign-in picture fills the door opening (it is the next picture of the dive)
+                            drawImage(
+                                bg,
+                                srcOffset = IntOffset.Zero,
+                                srcSize = IntSize(bg.width, bg.height),
+                                dstOffset = IntOffset(l.roundToInt(), tp.roundToInt()),
+                                dstSize = IntSize((r - l).roundToInt().coerceAtLeast(1), (b - tp).roundToInt().coerceAtLeast(1)),
+                                filterQuality = FilterQuality.Medium
+                            )
+                            // soft shades so the title, the text and the button read well on the picture
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.28f),
+                                    0.18f to Color.Transparent,
+                                    0.42f to Color.Transparent,
+                                    1f to Color.Black.copy(alpha = 0.66f),
+                                    startY = tp, endY = b
+                                ),
+                                topLeft = Offset(l, tp), size = Size(r - l, b - tp)
+                            )
+                            // a little darker once the page is open (the blur makes it calm, this makes the text clear)
+                            val calm = smoothstep(10.6f, 11f, s.t)
+                            if (calm > 0.01f) {
                                 drawRect(
-                                    Brush.verticalGradient(
-                                        0f to Color.Black.copy(alpha = 0.28f),
-                                        0.18f to Color.Transparent,
-                                        0.42f to Color.Transparent,
-                                        1f to Color.Black.copy(alpha = 0.66f),
-                                        startY = tp, endY = b
-                                    ),
+                                    Color.Black.copy(alpha = 0.16f * calm),
                                     topLeft = Offset(l, tp), size = Size(r - l, b - tp)
                                 )
-                            } else {
-                                drawRect(panel, topLeft = Offset(l, tp), size = Size(r - l, b - tp))
                             }
-                            clipRect(l, tp, r, b) { this@drawWithContent.drawContent() }
+                        } else {
+                            drawRect(panel, topLeft = Offset(l, tp), size = Size(r - l, b - tp))
                         }
                     }
-            ) {
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val u = windowScale(s.t)
-                        scaleX = u
-                        scaleY = u
-                    }
-                ) {
-                    LoginScreen(
-                        dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false,
-                        buttonEnter = { buttonP.value }
-                    )
                 }
+        )
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val rc = windowRect(size.width, size.height, s.t)
+                    if (rc.width > 2f && rc.height > 2f) {
+                        clipRect(rc.left, rc.top, rc.right, rc.bottom) { this@drawWithContent.drawContent() }
+                    }
+                }
+        ) {
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val u = windowScale(s.t)
+                    scaleX = u
+                    scaleY = u
+                }
+            ) {
+                LoginScreen(
+                    dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false,
+                    buttonEnter = { buttonP.value }
+                )
             }
         }
 
