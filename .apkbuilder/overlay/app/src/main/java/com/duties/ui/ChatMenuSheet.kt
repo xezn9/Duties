@@ -207,14 +207,17 @@ internal fun ChatMenuSheet(
 
         Box(
             Modifier
-                .absoluteOffset { IntOffset((gap * (1f - grown())).roundToInt(), top.value.roundToInt()) }
+                .absoluteOffset { IntOffset(0, top.value.roundToInt()) }
                 .layout { measurable, c ->
                     val k = grown()
-                    val w = (c.maxWidth - 2f * gap * (1f - k)).roundToInt().coerceAtLeast(0)
+                    val side = gap * (1f - k)
+                    val w = (c.maxWidth - 2f * side).roundToInt().coerceAtLeast(0)
                     val bottom = (navBottom + gap) * (1f - k)
                     val h = (hidden - top.value - bottom).roundToInt().coerceAtLeast(0)
                     val p = measurable.measure(Constraints.fixed(w, h))
-                    layout(w, h) { p.place(0, 0) }
+                    // this node is as wide as the screen (so the parent Box cannot push it to the right in RTL);
+                    // the card is placed inside it, [side] from the left edge (place = absolute, not mirrored)
+                    layout(c.maxWidth, h) { p.place(side.roundToInt(), 0) }
                 }
                 .clip(shape)
                 .background(sheetColor)
