@@ -81,7 +81,11 @@ fun LoginScreen(
     background: @Composable () -> Unit = { AppBackground(dark, variant = 0) },
     showHeader: Boolean = true,
     /** 0..1 (a little over 1 is fine): how far the Google button has come in. AerisIntro drives it when the page opens. */
-    buttonEnter: () -> Float = { 1f }
+    buttonEnter: () -> Float = { 1f },
+    /** 0..1: extra fade of the whole Google button. AerisIntro keeps it at 0 while the NEXT card is still morphing into this button. */
+    buttonAlpha: () -> Float = { 1f },
+    /** false = the button ignores taps (it is not there yet) */
+    buttonEnabled: Boolean = true
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -135,6 +139,7 @@ fun LoginScreen(
                     backdrop = backdrop,
                     dark = dark,
                     loading = loading,
+                    enabled = buttonEnabled,
                     enter = buttonEnter,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -143,7 +148,7 @@ fun LoginScreen(
                             // first the button pops in (rises, grows, fades in) as a small round button with the G
                             val e = buttonEnter()
                             val pop = (e / 0.4f).coerceIn(0f, 1f)
-                            alpha = pop
+                            alpha = pop * buttonAlpha()
                             translationY = (1f - pop) * 40.dp.toPx()
                             val sc = 0.8f + 0.2f * e
                             scaleX = sc
@@ -196,6 +201,7 @@ private fun GlassGoogleButton(
     backdrop: Backdrop,
     dark: Boolean,
     loading: Boolean,
+    enabled: Boolean = true,
     enter: () -> Float,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
@@ -251,7 +257,7 @@ private fun GlassGoogleButton(
             .clickable(
                 interactionSource = interaction,
                 indication = null,
-                enabled = !loading,
+                enabled = enabled && !loading,
                 role = Role.Button,
                 onClick = onClick
             )

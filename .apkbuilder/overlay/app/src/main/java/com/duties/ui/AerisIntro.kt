@@ -78,6 +78,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +86,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpDp
 import androidx.compose.ui.unit.sp
 import com.duties.R
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +115,9 @@ import kotlin.math.roundToInt
  * opening of that picture (the square where the next picture would be nested), as a small screen. Tapping NEXT
  * (or swiping up) at the end zooms into the door until that small screen fills the phone: it becomes the sign-in
  * page. Swiping down on the sign-in page goes back to the door.
+ *
+ * The NEXT card is not just faded away when the sign-in page opens: it moves, changes its shape and turns INTO the "Continue with Google"
+ * button (and back into the card when the person swipes down), see NextCard / morphP.
  *
  * Same idea and same numbers as the page:
  *  - the pictures are nested: picture k+1 is the centre of picture k, so zooming into the centre of one picture lands
@@ -177,8 +182,9 @@ private val LAYER_SCALE = floatArrayOf(1f, 0.5f, 0.25f)
 private val HEADER_INTRO_TOP = 56.dp
 private const val HEADER_DELAY_MS = 120L
 private val LOGIN_BLUR = 6.dp     // blur of the sign-in picture once the page is open
-private const val BUTTON_DELAY_MS = 620L
-private val BUTTON_ENTER = spring<Float>(dampingRatio = 0.72f, stiffness = 110f)
+private const val OPEN_MS = 950           // the zoom into the door AND the NEXT card turning into the Google button (same length, they land together)
+private const val CLOSE_MS = 800          // the way back
+private const val LAND_MS = 120           // the real Google button fades in under the card that has just landed on it
 private val HEADER_MOVE = spring<Float>(dampingRatio = 0.86f, stiffness = 130f)
 
 private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
@@ -346,8 +352,12 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     val hi = remember { mutableStateMapOf<Int, ImageBitmap>() }
     // 0 = the title and the text under it stand at the top of the intro, 1 = they stand in their place on the sign-in page
     val headerP = remember { Animatable(0f) }
-    // how far the Google button has come in: 0 = not yet, 1 = the full button (it enters when the sign-in page has opened)
-    val buttonP = remember { Animatable(0f) }
+    // The NEXT card turns INTO the Google button: 0 = the NEXT card at the bottom of the intro, 1 = the "Continue with Google" button
+    // exactly where the sign-in page keeps its own button. It runs together with the zoom into the door (same length, same easing).
+    val morphP = remember { Animatable(0f) }
+    // 0..1: the real Google button of the sign-in page fades in under the card the moment the card has landed on it, then the card goes
+    val landP = remember { Animatable(0f) }
+    var cardGone by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -362,7 +372,7 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 s.locked = true
                 s.speed = 0f
                 scope.launch {
-                    Animatable(s.t).animateTo(T_END, tween(950, easing = TRANSITION)) { s.t = value }
+                    Animatable(s.t).animateTo(T_END, tween(OPEN_MS, easing = TRANSITION)) { s.t = value }
                     s.opened = true
                 }
                 // the title and the text under it travel to their place on the sign-in page while the page opens
@@ -370,10 +380,12 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                     delay(HEADER_DELAY_MS)
                     headerP.animateTo(1f, HEADER_MOVE)
                 }
-                // the Google button comes in a little after the page has opened
+                // the NEXT card itself moves, changes its shape and turns into the Google button; when it has landed, the real button
+                // (identical, same place) takes over under it
                 scope.launch {
-                    delay(BUTTON_DELAY_MS)
-                    buttonP.animateTo(1f, BUTTON_ENTER)
+                    morphP.animateTo(1f, tween(OPEN_MS, easing = TRANSITION))
+                    landP.animateTo(1f, tween(LAND_MS))
+                    cardGone = true
                 }
             }
         }
@@ -387,11 +399,15 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 scope.launch {
                     headerP.animateTo(0f, tween(750, easing = TRANSITION))
                 }
+                // the Google button turns back into the NEXT card: the card comes back on top of it (same look, same place) and
+                // morphs back while the door zooms out
+                cardGone = false
                 scope.launch {
-                    buttonP.animateTo(0f, tween(260))
+                    landP.snapTo(0f)
+                    morphP.animateTo(0f, tween(CLOSE_MS, easing = TRANSITION))
                 }
                 scope.launch {
-                    Animatable(s.t).animateTo(T_STOP, tween(800, easing = TRANSITION)) { s.t = value }
+                    Animatable(s.t).animateTo(T_STOP, tween(CLOSE_MS, easing = TRANSITION)) { s.t = value }
                     s.speed = 0f
                     s.dir = 1
                     s.locked = false
@@ -443,7 +459,6 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     }
 
     val nextIdx by remember { derivedStateOf { min(s.t.roundToInt() + 1, LAST + 1) } }
-    val showCard by remember { derivedStateOf { s.t < 10.6f } }
     val density = LocalDensity.current.density
 
     Box(
@@ -578,7 +593,10 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
             ) {
                 LoginScreen(
                     dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false,
-                    buttonEnter = { buttonP.value }
+                    buttonEnter = { 1f },
+                    // hidden while the NEXT card is on its way (and sitting on it), shown when the card has landed
+                    buttonAlpha = { if (cardGone) 1f else landP.value },
+                    buttonEnabled = cardGone
                 )
             }
         }
@@ -586,19 +604,16 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
         // "Duties" + the text under it: over the pictures from the first frame, then they travel to the sign-in page
         DutiesHeader(dark = dark, progress = { headerP.value })
 
-        if (showCard) {
+        if (!cardGone) {
             NextCard(
                 dark = dark,
                 idx = nextIdx,
                 pics = lo,
+                morph = { morphP.value },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(20.dp)
-                    .graphicsLayer {
-                        alpha = 1f - smoothstep(10.05f, 10.5f, s.t)
-                    },
+                    .navigationBarsPadding(),
                 onClick = {
                     // at the last picture NEXT opens the sign-in page, before that it pushes forward
                     if (!s.locked) {
@@ -675,11 +690,22 @@ private fun NextCard(
     dark: Boolean,
     idx: Int,
     pics: Map<Int, ImageBitmap>,
+    /** 0 = the NEXT card, 1 = the "Continue with Google" button of the sign-in page (same size, same place, same look) */
+    morph: () -> Float,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
+    val m = morph()
     val ios = AppStyle.ios27
-    val shape = RoundedCornerShape(if (ios) 28.dp else 20.dp)
+    // the shape: big round corners -> the full pill of the Google button
+    val shape = RoundedCornerShape(lerpDp(if (ios) 28.dp else 20.dp, LOGIN_BUTTON_H / 2, m))
+    // the place: 20 dp from the sides / bottom -> exactly the paddings of the sign-in page; the height: the card -> the button
+    val padH = lerpDp(20.dp, LOGIN_PAD_H, m)
+    val padB = lerpDp(20.dp, LOGIN_PAD_V, m)
+    val h = lerpDp(if (ios) 78.dp else 76.dp, LOGIN_BUTTON_H, m)
+    // the content: the NEXT texts and the thumbnail fade out first, then the G and "Continue with Google" fade in
+    val nextA = 1f - smoothstep(0.05f, 0.40f, m)
+    val googleA = smoothstep(0.55f, 0.95f, m)
 
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -689,80 +715,112 @@ private fun NextCard(
         label = "nextPress"
     )
 
+    val glassFill = if (dark) Color(0xFF121212).copy(0.4f) else Color(0xFFFAFAFA).copy(0.5f)
+    // the shadow of the card goes away while it turns into the (flat) button
     val surface: Modifier = if (ios) {
         Modifier
             .shadow(
-                22.dp, shape, clip = false,
+                (22f * (1f - m)).dp, shape, clip = false,
                 ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f)
             )
             .iosSurface(shape, AppStyle.card(dark), AppStyle.buttonRing(dark))
     } else {
         Modifier
-            .shadow(18.dp, shape, clip = false)
-            .background(Color.White, shape)
+            .shadow((18f * (1f - m)).dp, shape, clip = false)
+            .background(lerp(Color.White, glassFill, m), shape)
     }
     val labelInk = if (ios) AppStyle.secondaryText(dark) else Color(0xFF9AA1AD)
     val titleInk = if (ios) (if (dark) Color.White else Color.Black) else Color(0xFF121418)
     val subInk = if (ios) AppStyle.secondaryText(dark) else Color(0xFF6B7280)
+    val googleInk = if (dark) Color.White else Color(0xFF101114)
     val pad = if (ios) 10.dp else 12.dp
 
-    Box(
-        modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .then(surface)
-            .clip(shape)
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onClick
-            )
-    ) {
-        Crossfade(targetState = idx, animationSpec = tween(160), label = "next") { i ->
-            val pic = PICS.getOrNull(i) ?: SIGN_IN
-            Row(
-                Modifier.fillMaxWidth().padding(pad),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(if (ios) 14.dp else 12.dp)
-            ) {
-                val thumbShape = RoundedCornerShape(if (ios) 18.dp else 13.dp)
-                val thumbSize = if (ios) Modifier.size(58.dp) else Modifier.size(64.dp, 52.dp)
-                val bmp = pics[i] ?: pics[min(i, LAST)]
-                if (bmp != null) {
-                    Image(
-                        bitmap = bmp,
-                        contentDescription = pic.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = thumbSize.clip(thumbShape)
-                    )
-                } else {
-                    Box(thumbSize.clip(thumbShape).background(labelInk.copy(alpha = 0.25f)))
+    Box(modifier.padding(start = padH, end = padH, bottom = padB)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(h)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
                 }
-                Column(Modifier.weight(1f).padding(end = if (ios) 6.dp else 0.dp)) {
-                    BasicText(
-                        "NEXT",
-                        style = TextStyle(
-                            color = labelInk, fontSize = if (ios) 11.sp else 10.sp,
-                            fontWeight = FontWeight.SemiBold, letterSpacing = if (ios) 1.8.sp else 2.2.sp
-                        )
+                .then(surface)
+                .clip(shape)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    onClick = onClick
+                )
+        ) {
+            if (nextA > 0.01f) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = nextA }) {
+                    Crossfade(targetState = idx, animationSpec = tween(160), label = "next") { i ->
+                        val pic = PICS.getOrNull(i) ?: SIGN_IN
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = pad),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(if (ios) 14.dp else 12.dp)
+                        ) {
+                            val thumbShape = RoundedCornerShape(if (ios) 18.dp else 13.dp)
+                            val thumbSize = if (ios) Modifier.size(58.dp) else Modifier.size(64.dp, 52.dp)
+                            val bmp = pics[i] ?: pics[min(i, LAST)]
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = pic.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = thumbSize.clip(thumbShape)
+                                )
+                            } else {
+                                Box(thumbSize.clip(thumbShape).background(labelInk.copy(alpha = 0.25f)))
+                            }
+                            Column(Modifier.weight(1f).padding(end = if (ios) 6.dp else 0.dp)) {
+                                BasicText(
+                                    "NEXT",
+                                    style = TextStyle(
+                                        color = labelInk, fontSize = if (ios) 11.sp else 10.sp,
+                                        fontWeight = FontWeight.SemiBold, letterSpacing = if (ios) 1.8.sp else 2.2.sp
+                                    )
+                                )
+                                BasicText(
+                                    pic.title,
+                                    modifier = Modifier.padding(top = if (ios) 4.dp else 6.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(
+                                        color = titleInk, fontSize = if (ios) 17.sp else 15.sp, fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                                BasicText(
+                                    pic.sub,
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(color = subInk, fontSize = if (ios) 13.sp else 11.sp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (googleA > 0.01f) {
+                // the same content as the Google button of LoginScreen (the G and the text)
+                Row(
+                    Modifier.fillMaxSize().graphicsLayer { alpha = googleA },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.ic_google),
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
                     )
                     BasicText(
-                        pic.title,
-                        modifier = Modifier.padding(top = if (ios) 4.dp else 6.dp),
+                        text = stringResource(R.string.continue_google),
+                        softWrap = false,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(
-                            color = titleInk, fontSize = if (ios) 17.sp else 15.sp, fontWeight = FontWeight.SemiBold
-                        )
-                    )
-                    BasicText(
-                        pic.sub,
-                        modifier = Modifier.padding(top = 2.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(color = subInk, fontSize = if (ios) 13.sp else 11.sp)
+                        modifier = Modifier.padding(start = 12.dp),
+                        style = TextStyle(color = googleInk, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                     )
                 }
             }
