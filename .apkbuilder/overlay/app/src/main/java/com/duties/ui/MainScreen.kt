@@ -358,6 +358,11 @@ fun MainScreen(dark: Boolean, introDelayMs: Int = 200) {
     }
 }
 
+// when Home is shown again: when the title, the search button and the first row start (ms after the slide starts)
+private const val HOME_REPLAY_TITLE_MS = 40
+private const val HOME_REPLAY_BUTTON_MS = 110
+private const val HOME_REPLAY_BASE_MS = 90
+
 @Composable
 private fun TabPage(
     index: Int,
@@ -402,6 +407,17 @@ private fun TabPage(
     DotsEntranceWave(dots, delayMs = cascade.base, from = waveFrom)
     // scroll state of the Create form (null while the form is closed): the title rises together with it
     var formScroll by remember { mutableStateOf<ScrollState?>(null) }
+    // In the iOS 27 style every tab stays composed (out of sight), so the entrance animations of Home already played while
+    // it was hidden. Each time Home becomes the shown tab again, [replay] goes up and its title, search button and rows
+    // come in again while the page slides in.
+    val tabActive = LocalTabActive.current
+    var replay by remember { mutableIntStateOf(0) }
+    var wasActive by remember { mutableStateOf(tabActive) }
+    LaunchedEffect(tabActive) {
+        if (tabActive && !wasActive && index == 0) replay++
+        wasActive = tabActive
+    }
+    val homeCascade = remember(replay) { if (replay == 0) cascade else Cascade(HOME_REPLAY_BASE_MS) }
     // Home: the channel search is open (it covers the channel list; back closes it)
     var searching by remember { mutableStateOf(false) }
     // clock of the liquid morph (search button -> search field), shared by the button and the search layer
@@ -458,7 +474,8 @@ private fun TabPage(
                         backdrop = glassBackdrop,
                         channels = channels.channels,
                         invites = channels.invites,
-                        cascade = cascade,
+                        cascade = homeCascade,
+                        replay = replay,
                         onAccept = { inv -> scope.launch { runCatching { channels.accept(inv) }.onFailure { failToast() } } },
                         onDecline = { inv -> scope.launch { runCatching { channels.decline(inv) }.onFailure { failToast() } } },
                         onConfirmRequest = onConfirmRequest,
@@ -509,7 +526,8 @@ private fun TabPage(
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 20.dp)) {
             SplitTitle(
                 text = stringResource(PAGE_TITLES[index]),
-                delayMs = titleDelay,
+                delayMs = if (replay == 0) titleDelay else HOME_REPLAY_TITLE_MS,
+                replayKey = replay,
                 color = textColor,
                 // the two longer titles are smaller so they stay on one line (Home also leaves room for the search button)
                 fontSize = if (index == 2) 40.sp else 28.sp,
@@ -537,7 +555,8 @@ private fun TabPage(
                 backdrop = glassBackdrop,
                 morph = searchMorph,
                 onClick = { searching = !searching },
-                delayMs = cascade.base + 120,
+                delayMs = if (replay == 0) cascade.base + 120 else HOME_REPLAY_BUTTON_MS,
+                replayKey = replay,
                 modifier = Modifier
                     .align(if (rtl) Alignment.TopStart else Alignment.TopEnd)
                     .statusBarsPadding()
