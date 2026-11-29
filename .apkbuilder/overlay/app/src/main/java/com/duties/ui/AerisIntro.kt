@@ -182,9 +182,9 @@ private val LAYER_SCALE = floatArrayOf(1f, 0.5f, 0.25f)
 private val HEADER_INTRO_TOP = 56.dp
 private const val HEADER_DELAY_MS = 120L
 private val LOGIN_BLUR = 6.dp     // blur of the sign-in picture once the page is open
-private const val OPEN_MS = 950           // the zoom into the door AND the NEXT card turning into the Google button (same length, they land together)
-private const val CLOSE_MS = 800          // the way back
-private const val LAND_MS = 120           // the real Google button fades in under the card that has just landed on it
+private const val LOGIN_OPEN_MS = 950           // the zoom into the door AND the NEXT card turning into the Google button (same length, they land together)
+private const val LOGIN_CLOSE_MS = 800          // the way back
+private const val LOGIN_LAND_MS = 120           // the real Google button fades in under the card that has just landed on it
 private val HEADER_MOVE = spring<Float>(dampingRatio = 0.86f, stiffness = 130f)
 
 private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
@@ -372,7 +372,7 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 s.locked = true
                 s.speed = 0f
                 scope.launch {
-                    Animatable(s.t).animateTo(T_END, tween(OPEN_MS, easing = TRANSITION)) { s.t = value }
+                    Animatable(s.t).animateTo(T_END, tween(LOGIN_OPEN_MS, easing = TRANSITION)) { s.t = value }
                     s.opened = true
                 }
                 // the title and the text under it travel to their place on the sign-in page while the page opens
@@ -383,8 +383,8 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 // the NEXT card itself moves, changes its shape and turns into the Google button; when it has landed, the real button
                 // (identical, same place) takes over under it
                 scope.launch {
-                    morphP.animateTo(1f, tween(OPEN_MS, easing = TRANSITION))
-                    landP.animateTo(1f, tween(LAND_MS))
+                    morphP.animateTo(1f, tween(LOGIN_OPEN_MS, easing = TRANSITION))
+                    landP.animateTo(1f, tween(LOGIN_LAND_MS))
                     cardGone = true
                 }
             }
@@ -404,10 +404,10 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 cardGone = false
                 scope.launch {
                     landP.snapTo(0f)
-                    morphP.animateTo(0f, tween(CLOSE_MS, easing = TRANSITION))
+                    morphP.animateTo(0f, tween(LOGIN_CLOSE_MS, easing = TRANSITION))
                 }
                 scope.launch {
-                    Animatable(s.t).animateTo(T_STOP, tween(CLOSE_MS, easing = TRANSITION)) { s.t = value }
+                    Animatable(s.t).animateTo(T_STOP, tween(LOGIN_CLOSE_MS, easing = TRANSITION)) { s.t = value }
                     s.speed = 0f
                     s.dir = 1
                     s.locked = false
