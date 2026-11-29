@@ -372,4 +372,11 @@
     <string name="chat_menu_start">إلى البداية</string>
     <string name="chat_menu_end">إلى النهاية</string>
     <string name="chat_menu_leave">مغادرة القناة</string>
+
+    <!-- chat: background picker (ChatBackgroundSheet.kt) -->
+    <string name="chat_bg_subtitle">تظهر بكل المحادثات</string>
+    <string name="chat_bg_default">الافتراضية</string>
+    <string name="chat_bg_downloading">جاري تنزيل الخلفيات… %1$d%%</string>
+    <string name="chat_bg_failed">ما گدرت أنزّل الخلفيات، تأكد من الانترنت</string>
+    <string name="chat_bg_retry">إعادة المحاولة</string>
 </resources>

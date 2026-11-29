@@ -97,6 +97,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
+import androidx.compose.animation.Crossfade
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.translate
 import kotlin.math.PI
@@ -537,6 +540,16 @@ private fun ChatContent(
 
     // ---------------- the gear button: the settings sheet (ChatMenuSheet.kt) + search for a message (ChatSearch.kt)
     var menuOpen by remember { mutableStateOf(false) }
+    // "خلفية المحادثة" row of the menu: the menu closes first, then the background picker (ChatBackgroundSheet.kt) comes up
+    var bgOpen by remember { mutableStateOf(false) }
+    var bgRequested by remember { mutableStateOf(false) }
+    LaunchedEffect(bgRequested) {
+        if (bgRequested) {
+            delay(240)          // the menu takes ~260 ms to slide down; the picker comes up as it leaves
+            bgOpen = true
+            bgRequested = false
+        }
+    }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var resultPos by remember { mutableIntStateOf(0) }              // 0 = the newest message that was found
@@ -1111,9 +1124,17 @@ private fun ChatContent(
             onDismiss = { menuOpen = false },
             onItem = { item ->
                 menuOpen = false
-                // only the search does something for now; the other options are empty (they just close the sheet)
+                // the search and the background do something; the other options are empty for now (they just close the sheet)
                 if (item == ChatMenuItem.Search) searching = true
+                if (item == ChatMenuItem.Background) bgRequested = true
             }
+        )
+
+        // ---------------- the background picker (opens from the menu, same style; the wallpaper is saved on the phone)
+        ChatBackgroundSheet(
+            visible = bgOpen,
+            dark = dark,
+            onDismiss = { bgOpen = false }
         )
 
         // ---------------- full screen picture / video (over everything in the chat)
@@ -1502,6 +1523,29 @@ private fun ChatBackground(dark: Boolean, modifier: Modifier = Modifier) {
         val c = Offset(size.width * 0.5f, size.height * 0.08f)
         val r = size.maxDimension * 0.55f
         drawCircle(Brush.radialGradient(listOf(glow, Color.Transparent), center = c, radius = r), radius = r, center = c)
+    }
+
+    // the wallpaper chosen in the menu > خلفية المحادثة (ChatWallpapers.kt) covers the background above, in every chat
+    // (it is already decoded when the chat opens again; when another one is chosen the old one stays until the new one is ready)
+    val wallpaper = ChatWallpapers.selected
+    val wallpaperCtx = LocalContext.current
+    val wallpaperWidth = wallpaperCtx.resources.displayMetrics.widthPixels
+    var picture by remember { mutableStateOf<ImageBitmap?>(wallpaper?.let { ChatWallpapers.peek(it, wallpaperWidth) }) }
+    LaunchedEffect(wallpaper) {
+        picture = if (wallpaper == null) null
+        else ChatWallpapers.peek(wallpaper, wallpaperWidth)
+            ?: ChatWallpapers.bitmap(wallpaperCtx, wallpaper, wallpaperWidth)
+            ?: picture
+    }
+    Crossfade(targetState = picture, modifier = modifier, animationSpec = tween(220), label = "chatWallpaper") { b ->
+        if (b != null) {
+            Image(
+                bitmap = b,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
     }
 }
 

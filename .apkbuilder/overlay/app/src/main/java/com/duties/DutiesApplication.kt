@@ -43,6 +43,10 @@ class DutiesApplication : Application() {
         runCatching { com.duties.ui.FrostAssets.start(this) }
         // ...and when they are already there, they are decoded in the background (low priority), ready for the color page
         runCatching { com.duties.ui.FrostScene.warmUp(this) }
+        // the wallpapers of the chats (menu > خلفية المحادثة): the chosen one is read now, and the pictures are downloaded ONCE from
+        // GitHub (now.zip) while the app runs, then kept inside the app (see ChatWallpapers.kt; the GitHub link is at the top of that file)
+        runCatching { com.duties.ui.ChatWallpapers.load(this) }
+        runCatching { com.duties.ui.ChatWallpapers.start(this) }
         // animation speed: phone on 1.0x -> the app's animations run at 0.5x; phone on 0.5x -> unchanged
         runCatching { AnimationSpeed.install(this) }
         // the notification channel of the chat pushes (FCM)
