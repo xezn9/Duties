@@ -80,6 +80,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.duties.R
@@ -172,6 +174,8 @@ private val LAYER_SCALE = floatArrayOf(1f, 0.5f, 0.25f)
 // the title + text: where they stand over the pictures (distance under the status bar) and how they travel to the sign-in page
 private val HEADER_INTRO_TOP = 56.dp
 private const val HEADER_DELAY_MS = 120L
+private const val BUTTON_DELAY_MS = 620L
+private val BUTTON_ENTER = spring<Float>(dampingRatio = 0.72f, stiffness = 110f)
 private val HEADER_MOVE = spring<Float>(dampingRatio = 0.86f, stiffness = 130f)
 
 private fun smoothstep(e0: Float, e1: Float, x: Float): Float {
@@ -192,13 +196,16 @@ internal object AerisImages {
     private var inUse = 0
 
     /** The order the pictures are needed in: the start picture and the two inside it (the first frame), then forward, then back. */
-    val ORDER: List<Int> = run {
-        val k = floor(INITIAL_T).toInt()
-        (k..LAST).toList() + (k - 1 downTo 0).toList()
-    }
+    /** The picture of the sign-in page (p11.webp): the picture that sits inside the door of the last one. Decoded at full size. */
+    const val BG = LAST + 1
+
+    private val AHEAD: List<Int> = (floor(INITIAL_T).toInt()..LAST).toList()
 
     /** The pictures the first frame draws. */
-    val FIRST: List<Int> = ORDER.take(3)
+    val FIRST: List<Int> = AHEAD.take(3)
+
+    /** First the first frame, then the sign-in picture (it is in the door from the start), then forward, then back. */
+    val ORDER: List<Int> = FIRST + BG + AHEAD.drop(3) + (floor(INITIAL_T).toInt() - 1 downTo 0).toList()
 
     fun decode(ctx: Context, idx: Int, sample: Int): ImageBitmap {
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
@@ -209,10 +216,13 @@ internal object AerisImages {
         return bmp.asImageBitmap()
     }
 
+    /** the 11 dive pictures at half size, the sign-in picture (already small) at full size */
+    private fun sampleOf(idx: Int) = if (idx > LAST) 1 else 2
+
     private fun low(ctx: Context, idx: Int): Future<ImageBitmap> {
         futures[idx]?.let { return it }
         return synchronized(this) {
-            futures.getOrPut(idx) { pool.submit(Callable<ImageBitmap> { decode(ctx, idx, 2) }) }
+            futures.getOrPut(idx) { pool.submit(Callable<ImageBitmap> { decode(ctx, idx, sampleOf(idx)) }) }
         }
     }
 
@@ -222,7 +232,7 @@ internal object AerisImages {
             low(ctx.applicationContext, idx).get()
         } catch (e: Exception) {
             futures.remove(idx)
-            decode(ctx, idx, 2)
+            decode(ctx, idx, sampleOf(idx))
         }
 
     /** Starts decoding all the pictures in the background. Called when the app starts and nobody is saved on the phone. */
@@ -312,6 +322,8 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
     val hi = remember { mutableStateMapOf<Int, ImageBitmap>() }
     // 0 = the title and the text under it stand at the top of the intro, 1 = they stand in their place on the sign-in page
     val headerP = remember { Animatable(0f) }
+    // how far the Google button has come in: 0 = not yet, 1 = the full button (it enters when the sign-in page has opened)
+    val buttonP = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
 
     DisposableEffect(Unit) {
@@ -334,6 +346,11 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                     delay(HEADER_DELAY_MS)
                     headerP.animateTo(1f, HEADER_MOVE)
                 }
+                // the Google button comes in a little after the page has opened
+                scope.launch {
+                    delay(BUTTON_DELAY_MS)
+                    buttonP.animateTo(1f, BUTTON_ENTER)
+                }
             }
         }
     }
@@ -344,6 +361,9 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                 s.opened = false
                 scope.launch {
                     headerP.animateTo(0f, tween(750, easing = TRANSITION))
+                }
+                scope.launch {
+                    buttonP.animateTo(0f, tween(260))
                 }
                 scope.launch {
                     Animatable(s.t).animateTo(T_STOP, tween(800, easing = TRANSITION)) { s.t = value }
@@ -470,7 +490,31 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                         val tp = size.height / 2f - side / 2f + side * WIN_T * m
                         val b = size.height / 2f + side / 2f - side * WIN_B * m
                         if (r - l > 2f && b - tp > 2f) {
-                            drawRect(panel, topLeft = Offset(l, tp), size = Size(r - l, b - tp))
+                            val bg = lo[AerisImages.BG]
+                            if (bg != null) {
+                                // the sign-in picture fills the door opening (it is the next picture of the dive)
+                                drawImage(
+                                    bg,
+                                    srcOffset = IntOffset.Zero,
+                                    srcSize = IntSize(bg.width, bg.height),
+                                    dstOffset = IntOffset(l.roundToInt(), tp.roundToInt()),
+                                    dstSize = IntSize((r - l).roundToInt().coerceAtLeast(1), (b - tp).roundToInt().coerceAtLeast(1)),
+                                    filterQuality = FilterQuality.Medium
+                                )
+                                // soft shades so the title, the text and the button read well on the picture
+                                drawRect(
+                                    Brush.verticalGradient(
+                                        0f to Color.Black.copy(alpha = 0.28f),
+                                        0.18f to Color.Transparent,
+                                        0.42f to Color.Transparent,
+                                        1f to Color.Black.copy(alpha = 0.66f),
+                                        startY = tp, endY = b
+                                    ),
+                                    topLeft = Offset(l, tp), size = Size(r - l, b - tp)
+                                )
+                            } else {
+                                drawRect(panel, topLeft = Offset(l, tp), size = Size(r - l, b - tp))
+                            }
                             clipRect(l, tp, r, b) { this@drawWithContent.drawContent() }
                         }
                     }
@@ -482,7 +526,10 @@ fun AerisIntro(dark: Boolean, onButtonCenter: (Offset) -> Unit = {}) {
                         scaleY = u
                     }
                 ) {
-                    LoginScreen(dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false)
+                    LoginScreen(
+                        dark, onButtonCenter = onButtonCenter, background = {}, showHeader = false,
+                        buttonEnter = { buttonP.value }
+                    )
                 }
             }
         }
@@ -526,12 +573,9 @@ private fun DutiesHeader(dark: Boolean, progress: () -> Float) {
     val introTop = WindowInsets.statusBars.getTop(density) + with(density) { HEADER_INTRO_TOP.toPx() }
     var finalTop by remember { mutableFloatStateOf(-1f) }
 
-    // dark theme: white all the way. Light theme: white over the pictures, dark on the light sign-in page.
-    val ink = Color(0xFF101114)
-    val p = if (dark) 0f else progress()
-    val titleColor = if (dark) Color.White else lerp(Color.White, ink, p)
-    val subColor = if (dark) Color.White.copy(alpha = 0.65f)
-    else lerp(Color.White.copy(alpha = 0.85f), ink.copy(alpha = 0.65f), p)
+    // white all the way, in both themes: the sign-in page is a picture now, like the intro
+    val titleColor = Color.White
+    val subColor = Color.White.copy(alpha = 0.82f)
 
     Column(
         Modifier
@@ -636,7 +680,7 @@ private fun NextCard(
             ) {
                 val thumbShape = RoundedCornerShape(if (ios) 18.dp else 13.dp)
                 val thumbSize = if (ios) Modifier.size(58.dp) else Modifier.size(64.dp, 52.dp)
-                val bmp = pics[min(i, LAST)]
+                val bmp = pics[i] ?: pics[min(i, LAST)]
                 if (bmp != null) {
                     Image(
                         bitmap = bmp,

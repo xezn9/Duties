@@ -31,7 +31,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -57,6 +60,7 @@ import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 // The layout of the sign-in page. AerisIntro's DutiesHeader uses the same numbers, so the title that travels there lands exactly
 // where this page keeps its own title.
@@ -75,7 +79,9 @@ fun LoginScreen(
     dark: Boolean,
     onButtonCenter: (Offset) -> Unit = {},
     background: @Composable () -> Unit = { AppBackground(dark, variant = 0) },
-    showHeader: Boolean = true
+    showHeader: Boolean = true,
+    /** 0..1 (a little over 1 is fine): how far the Google button has come in. AerisIntro drives it when the page opens. */
+    buttonEnter: () -> Float = { 1f }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -129,9 +135,20 @@ fun LoginScreen(
                     backdrop = backdrop,
                     dark = dark,
                     loading = loading,
+                    enter = buttonEnter,
                     modifier = Modifier
                         .fillMaxWidth()
                         .onGloballyPositioned { onButtonCenter(it.boundsInRoot().center) }
+                        .graphicsLayer {
+                            // first the button pops in (rises, grows, fades in) as a small round button with the G
+                            val e = buttonEnter()
+                            val pop = (e / 0.4f).coerceIn(0f, 1f)
+                            alpha = pop
+                            translationY = (1f - pop) * 40.dp.toPx()
+                            val sc = 0.8f + 0.2f * e
+                            scaleX = sc
+                            scaleY = sc
+                        }
                 ) {
                     if (!loading) {
                         loading = true
@@ -179,6 +196,7 @@ private fun GlassGoogleButton(
     backdrop: Backdrop,
     dark: Boolean,
     loading: Boolean,
+    enter: () -> Float,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -221,6 +239,14 @@ private fun GlassGoogleButton(
 
     Row(
         modifier
+            // the width: a round button (as high as it is wide) that stretches into the full pill
+            .layout { measurable, c ->
+                val full = c.maxWidth
+                val minW = minOf(LOGIN_BUTTON_H.roundToPx(), full)
+                val w = (minW + (full - minW) * expandOf(enter())).roundToInt()
+                val p = measurable.measure(c.copy(minWidth = w, maxWidth = w))
+                layout(full, p.height) { p.place((full - w) / 2, 0) }
+            }
             .then(surface)
             .clickable(
                 interactionSource = interaction,
@@ -229,8 +255,7 @@ private fun GlassGoogleButton(
                 role = Role.Button,
                 onClick = onClick
             )
-            .height(LOGIN_BUTTON_H)
-            .padding(horizontal = 20.dp),
+            .height(LOGIN_BUTTON_H),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -239,10 +264,24 @@ private fun GlassGoogleButton(
             contentDescription = null,
             modifier = Modifier.size(22.dp)
         )
-        Spacer(Modifier.width(12.dp))
+        // the text unfolds from the G while the button stretches (it is clipped to the width it has so far)
         BasicText(
             text = stringResource(if (loading) R.string.signing_in else R.string.continue_google),
+            softWrap = false,
+            maxLines = 1,
+            modifier = Modifier
+                .clipToBounds()
+                .graphicsLayer { alpha = expandOf(enter()) }
+                .layout { measurable, _ ->
+                    val p = measurable.measure(Constraints())
+                    val w = (p.width * expandOf(enter())).roundToInt()
+                    layout(w, p.height) { p.place(0, 0) }
+                }
+                .padding(start = 12.dp),
             style = TextStyle(color = contentColor, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         )
     }
 }
+
+/** The second half of the button's entrance: 0 while it is still the small round button, 1 when it is the full pill. */
+private fun expandOf(e: Float): Float = ((e - 0.35f) / 0.65f).coerceIn(0f, 1f)
