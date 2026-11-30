@@ -13,22 +13,22 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -97,18 +97,36 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
     val origin = LocalPushOrigin.current
     LaunchedEffect(Unit) { dots.playWave(origin) }
 
+    // every feature of the page: title + description (strings are in strings.xml)
+    val features = listOf(
+        stringResource(R.string.about_feat_channels_title) to stringResource(R.string.about_feat_channels_desc),
+        stringResource(R.string.about_feat_invites_title) to stringResource(R.string.about_feat_invites_desc),
+        stringResource(R.string.about_feat_chat_title) to stringResource(R.string.about_feat_chat_desc),
+        stringResource(R.string.about_feat_msg_title) to stringResource(R.string.about_feat_msg_desc),
+        stringResource(R.string.about_feat_shared_title) to stringResource(R.string.about_feat_shared_desc),
+        stringResource(R.string.about_feat_manage_title) to stringResource(R.string.about_feat_manage_desc),
+        stringResource(R.string.about_feat_home_title) to stringResource(R.string.about_feat_home_desc),
+        stringResource(R.string.about_feat_notif_title) to stringResource(R.string.about_feat_notif_desc),
+        stringResource(R.string.about_feat_look_title) to stringResource(R.string.about_feat_look_desc),
+        stringResource(R.string.about_feat_profile_title) to stringResource(R.string.about_feat_profile_desc),
+    )
+
     Box(Modifier.fillMaxSize().dotsTouch(dots)) {
         Box(Modifier.fillMaxSize().layerBackdrop(glassBackdrop)) {
             DotBackground(dots, dark)
         }
+        // ONE page: the header is the first thing inside the scrolling column, so it rises with everything else.
+        // (verticalScroll comes before the paddings, so the content slides under the status bar instead of being cut.)
         Column(
             Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // ---- top bar: close + title
+            // ---- header: close + title (part of the page)
             Emerge(delayMs = 40, modifier = Modifier.fillMaxWidth()) {
                 if (ios) {
                     IosPageHeader(
@@ -141,77 +159,147 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
                 }
             }
 
-            // ---- the content sits in the middle of what is left of the page; on a small screen it scrolls
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                val minHeight = maxHeight
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(min = minHeight),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Spacer(Modifier.height(8.dp))
-                        AboutIcon(accent)
-                        Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(24.dp))
+            AboutIcon(accent)
+            Spacer(Modifier.height(10.dp))
 
-                        AboutTitle(stringResource(R.string.app_name), fg, startDelay = 420)
-                        Spacer(Modifier.height(4.dp))
-                        Emerge(delayMs = 700) {
-                            BasicText(
-                                stringResource(R.string.about_tagline),
-                                style = TextStyle(
-                                    color = AppStyle.secondaryText(dark),
-                                    fontSize = 16.sp,
-                                    textAlign = TextAlign.Center
-                                )
-                            )
-                        }
+            AboutTitle(stringResource(R.string.app_name), fg, startDelay = 420)
+            Spacer(Modifier.height(4.dp))
+            Emerge(delayMs = 700) {
+                BasicText(
+                    stringResource(R.string.about_tagline),
+                    style = TextStyle(
+                        color = AppStyle.secondaryText(dark),
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center
+                    )
+                )
+            }
 
-                        if (version.isNotEmpty()) {
-                            Spacer(Modifier.height(16.dp))
-                            Emerge(delayMs = 780) {
-                                BasicText(
-                                    stringResource(R.string.about_version, version),
-                                    modifier = Modifier
-                                        .liquidCard(glassBackdrop, CircleShape, dark)
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    style = TextStyle(
-                                        color = fg.copy(alpha = 0.85f),
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(26.dp))
-                        Emerge(delayMs = 860, modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .liquidCard(glassBackdrop, RoundedCornerShape(30.dp), dark)
-                                    .padding(horizontal = 20.dp, vertical = 18.dp)
-                            ) {
-                                BasicText(
-                                    stringResource(R.string.about_desc_title),
-                                    style = TextStyle(color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                )
-                                Spacer(Modifier.height(10.dp))
-                                BasicText(
-                                    stringResource(R.string.about_desc),
-                                    style = TextStyle(
-                                        color = fg.copy(alpha = 0.78f),
-                                        fontSize = 16.sp,
-                                        lineHeight = 26.sp,
-                                        textAlign = TextAlign.Start
-                                    )
-                                )
-                            }
-                        }
-                        Spacer(Modifier.height(16.dp))
-                    }
+            if (version.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                Emerge(delayMs = 780) {
+                    BasicText(
+                        stringResource(R.string.about_version, version),
+                        modifier = Modifier
+                            .liquidCard(glassBackdrop, CircleShape, dark)
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = TextStyle(
+                            color = fg.copy(alpha = 0.85f),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    )
                 }
             }
+
+            // ---- about card
+            Spacer(Modifier.height(26.dp))
+            Emerge(delayMs = 860, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .liquidCard(glassBackdrop, RoundedCornerShape(30.dp), dark)
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                ) {
+                    BasicText(
+                        stringResource(R.string.about_desc_title),
+                        style = TextStyle(color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    BasicText(
+                        stringResource(R.string.about_desc),
+                        style = TextStyle(
+                            color = fg.copy(alpha = 0.78f),
+                            fontSize = 16.sp,
+                            lineHeight = 26.sp,
+                            textAlign = TextAlign.Start
+                        )
+                    )
+                }
+            }
+
+            // ---- the features, one card each
+            Spacer(Modifier.height(30.dp))
+            Emerge(delayMs = 940, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                    BasicText(
+                        stringResource(R.string.about_features_title),
+                        style = TextStyle(color = fg, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    BasicText(
+                        stringResource(R.string.about_features_sub),
+                        style = TextStyle(color = AppStyle.secondaryText(dark), fontSize = 15.sp)
+                    )
+                }
+            }
+            features.forEachIndexed { i, (title, body) ->
+                Spacer(Modifier.height(12.dp))
+                Emerge(delayMs = 1000 + i * 70, modifier = Modifier.fillMaxWidth()) {
+                    AboutFeatureCard(
+                        number = i + 1,
+                        title = title,
+                        body = body,
+                        fg = fg,
+                        accent = accent,
+                        dark = dark,
+                        backdrop = glassBackdrop
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+/** One feature: a numbered accent badge, the bold title and the description, inside a glass card. */
+@Composable
+private fun AboutFeatureCard(
+    number: Int,
+    title: String,
+    body: String,
+    fg: Color,
+    accent: Color,
+    dark: Boolean,
+    backdrop: com.kyant.backdrop.Backdrop
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .liquidCard(backdrop, RoundedCornerShape(26.dp), dark)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.18f))
+                .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            BasicText(
+                number.toString(),
+                style = TextStyle(color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            BasicText(
+                title,
+                style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            )
+            Spacer(Modifier.height(6.dp))
+            BasicText(
+                body,
+                style = TextStyle(
+                    color = fg.copy(alpha = 0.74f),
+                    fontSize = 15.sp,
+                    lineHeight = 24.sp,
+                    textAlign = TextAlign.Start
+                )
+            )
         }
     }
 }
