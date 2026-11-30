@@ -58,7 +58,6 @@
     <string name="theme_row_hint">التحكم بالزجاج السائل</string>
     <!-- About the app -->
     <string name="support_button_title">الدعم والشكاوي</string>
-    <string name="support_button_sub">راسلنا بأي مشكلة أو طلب وسنرد عليك</string>
     <string name="support_chat_subtitle">الدعم والمساعدة</string>
     <string name="about_title">حول التطبيق</string>
     <string name="about_row_hint">تعرّف على التطبيق وإصداره</string>
@@ -113,6 +112,20 @@
     <string name="app_color_original">اللون الأصلي</string>
     <string name="app_color_screen_sub">اسحب الكتب واختر اللون الذي يعجبك</string>
     <string name="glass_dispersion_hint">ألوان قوس قزح على حافة الانكسار</string>
+    <string name="account_title">الحساب</string>
+    <string name="account_subtitle">تعطيل الحساب أو حذفه</string>
+    <string name="account_row_hint">تعطيل الحساب أو حذفه نهائياً</string>
+    <string name="account_disable">تعطيل الحساب</string>
+    <string name="account_disable_hint">يختفي حسابك عن التطبيق والآخرين، ويعود تلقائياً عند تسجيل الدخول مجدداً</string>
+    <string name="account_delete">حذف الحساب</string>
+    <string name="account_delete_hint">يُحذف حسابك وكل بياناتك نهائياً ولا يمكن استرجاعها</string>
+    <string name="account_disable_title">تعطيل الحساب</string>
+    <string name="account_disable_message">سيختفي حسابك من التطبيق ولن يظهر للآخرين، وسيتم تسجيل خروجك. عند تسجيل الدخول مرة أخرى يعود حسابك تلقائياً. هل تريد المتابعة؟</string>
+    <string name="account_delete_title">حذف الحساب نهائياً</string>
+    <string name="account_delete_message">سيتم حذف حسابك وملفك الشخصي واسم المستخدم وكل بياناتك نهائياً ولا يمكن التراجع عن ذلك. القنوات التي تملكها تنتقل إلى عضو آخر، أو تُحذف إن لم يوجد غيرك. هل أنت متأكد؟</string>
+    <string name="account_working">جارٍ التنفيذ…</string>
+    <string name="account_error">تعذّر إكمال العملية، تأكد من الاتصال وحاول مرة أخرى</string>
+    <string name="account_cancelled">تم إلغاء العملية</string>
     <string name="logout">تسجيل خروج</string>
     <string name="logout_title">تسجيل الخروج</string>
     <string name="logout_message">هل أنت متأكد من رغبتك في تسجيل الخروج من حسابك؟</string>

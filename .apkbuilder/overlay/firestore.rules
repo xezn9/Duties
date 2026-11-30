@@ -1,7 +1,9 @@
 rules_version = '2';
 
 // Duties - Firestore rules
-// users/{uid}        : the profile (name, username, bio, small photo) - only the owner can write it
+// users/{uid}        : the profile (name, username, bio, small photo) - only the owner can write it.
+//                      disabled = true means the account is DISABLED (Settings > Account): the app hides it from everybody else;
+//                      signing in again removes the field. The owner can also delete the whole document (delete account).
 // usernames/{name}   : makes every @username unique (document id = lowercase username)
 // userDirectory/{uid}: email + name + @username of every account. PRIVATE: only the owner and the app developer
 //                      (the account that owns the @username "xezn99") can read it. Only the owner can write it.
@@ -37,7 +39,7 @@ service cloud.firestore {
 
     // name: 1..24 chars | username: 3..24 chars (a-z A-Z 0-9 _ .) | bio: 0..150 chars
     function validProfile(d) {
-      return d.keys().hasOnly(['name', 'username', 'bio', 'photo', 'updatedAt'])
+      return d.keys().hasOnly(['name', 'username', 'bio', 'photo', 'updatedAt', 'disabled'])
         && d.name is string
         && d.name.size() >= 1 && d.name.size() <= 24
         && d.username is string
@@ -45,7 +47,8 @@ service cloud.firestore {
         && d.username.matches('^[A-Za-z0-9_.]+$')
         && d.bio is string
         && d.bio.size() <= 150
-        && (!('photo' in d.keys()) || (d.photo is string && d.photo.size() <= 60000));
+        && (!('photo' in d.keys()) || (d.photo is string && d.photo.size() <= 60000))
+        && (!('disabled' in d.keys()) || d.disabled is bool);
     }
 
     // The app developer = the account that owns the unique @username "xezn99" (usernames/xezn99 can never be updated,

@@ -54,6 +54,8 @@ private val ThemeTintDark = Color(0xFF64D2FF)
 private val ThemeTintLight = Color(0xFF0A84FF)
 private val AboutTintDark = Color(0xFF7D7AFF)
 private val AboutTintLight = Color(0xFF5856D6)
+private val AccountTintDark = Color(0xFF30D158)
+private val AccountTintLight = Color(0xFF28B446)
 private val NotifTintDark = Color(0xFFFFB340)
 private val NotifTintLight = Color(0xFFFF9500)
 
@@ -63,8 +65,9 @@ private val NotifTintLight = Color(0xFFFF9500)
  * that button and its parts come out of the same point (Emerge). It has the same black dotted background
  * as the Home tab (the dots light up under the finger, drift and ripple when the page opens).
  *
- * Three options: "App theme" (opens the glass page, which grows out of its row), "About the app" (opens the
- * About page, which grows out of its row the same way) and sign out (asks for confirmation with the liquid glass dialog).
+ * Four options: "App theme" (opens the glass page, which grows out of its row), "About the app" (opens the
+ * About page, which grows out of its row the same way), "Account" (disable / delete the account, see
+ * AccountSettingsScreen) and sign out (asks for confirmation with the liquid glass dialog).
  */
 @Composable
 fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> Unit) {
@@ -79,7 +82,8 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
             growFromSource = true,
             detail = { page ->
                 when (page) {
-                    "about" -> AboutScreen(dark, onClose = { push.close() }, senderName = profile.name, myPhoto = profile.avatar.cropped)
+                    "about" -> AboutScreen(dark, onClose = { push.close() })
+                    "account" -> AccountSettingsScreen(dark, onClose = { push.close() })
                     else -> ThemeScreen(dark, onClose = { push.close() })
                 }
             }
@@ -88,7 +92,8 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
                 dark,
                 onClose = onClose,
                 onTheme = { from -> push.open("theme", from) },
-                onAbout = { from -> push.open("about", from) }
+                onAbout = { from -> push.open("about", from) },
+                onAccount = { from -> push.open("account", from) }
             )
         }
     }
@@ -99,7 +104,8 @@ private fun SettingsMain(
     dark: Boolean,
     onClose: () -> Unit,
     onTheme: (Rect?) -> Unit,
-    onAbout: (Rect?) -> Unit
+    onAbout: (Rect?) -> Unit,
+    onAccount: (Rect?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -107,6 +113,7 @@ private fun SettingsMain(
     val red = if (dark) LogoutRedDark else LogoutRedLight
     val themeTint = AppAccent.pick(if (dark) ThemeTintDark else ThemeTintLight)
     val aboutTint = if (dark) AboutTintDark else AboutTintLight
+    val accountTint = if (dark) AccountTintDark else AccountTintLight
     // iOS 27 style: big iOS title, colored icon squares and grey footers under the rows (see AppStyle)
     val ios = AppStyle.ios27
 
@@ -131,6 +138,7 @@ private fun SettingsMain(
     BackHandler(enabled = notifOpen) { notifOpen = false }
     val themeRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val aboutRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val accountRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(screenBackdrop).dotsTouch(dots)) {
@@ -230,8 +238,35 @@ private fun SettingsMain(
                 }
                 Spacer(Modifier.height(12.dp))
 
+                // ---- Account (opens the page with "Disable account" and "Delete account")
+                Emerge(delayMs = 200, modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        bd = glassBackdrop,
+                        dark = dark,
+                        icon = R.drawable.ic_tab_account,
+                        tint = accountTint,
+                        title = stringResource(R.string.account_title),
+                        subtitle = if (ios) null else stringResource(R.string.account_row_hint),
+                        titleColor = fg,
+                        subtitleColor = fg.copy(alpha = 0.6f),
+                        chevron = true,
+                        modifier = Modifier.onGloballyPositioned { accountRow[0] = it }
+                    ) {
+                        val c = accountRow[0]
+                        onAccount(if (c != null && c.isAttached) c.boundsInRoot() else null)
+                    }
+                }
+
+                if (ios) {
+                    Spacer(Modifier.height(8.dp))
+                    Emerge(delayMs = 225, modifier = Modifier.fillMaxWidth()) {
+                        IosFooter(stringResource(R.string.account_row_hint), dark)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
                 // ---- sign out (the notifications are now the small bell button of the top bar, see below)
-                Emerge(delayMs = 220, modifier = Modifier.fillMaxWidth()) {
+                Emerge(delayMs = 245, modifier = Modifier.fillMaxWidth()) {
                     SettingsRow(
                         bd = glassBackdrop,
                         dark = dark,
@@ -309,7 +344,7 @@ private fun SettingsMain(
 
 /** One option of the settings: colored icon, title (+ small line under it), optional chevron. */
 @Composable
-private fun SettingsRow(
+internal fun SettingsRow(
     bd: Backdrop,
     dark: Boolean,
     icon: Int,

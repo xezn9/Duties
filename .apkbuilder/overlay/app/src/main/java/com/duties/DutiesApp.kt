@@ -103,6 +103,8 @@ private fun AuthGate(dark: Boolean) {
     // push notifications: save this phone's FCM token under the account and (Android 13+) ask for the permission
     LaunchedEffect(user?.uid) {
         if (user == null) return@LaunchedEffect
+        // signing in again wakes a disabled account up (Settings > Account > Disable account)
+        reactivateAccountIfDisabled()
         Push.registerToken()
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
