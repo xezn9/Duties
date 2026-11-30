@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -283,6 +284,57 @@ private fun ThemeMain(dark: Boolean, onClose: () -> Unit, onOpenColors: (Rect?) 
                 // comes out right behind the glass card (it used to stay still, without animation)
                 Emerge(delayMs = 205, modifier = Modifier.fillMaxWidth()) {
                     IosFooter(stringResource(R.string.glass_ios_note), dark)
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+
+            // ---- app mode: dark / light (two buttons, the one in use is lit)
+            Emerge(delayMs = 215, modifier = Modifier.fillMaxWidth()) {
+                val shape = RoundedCornerShape(28.dp)
+                val accent = AppAccent.pick(Color(0xFF0A84FF))
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .liquidCard(glassBackdrop, shape, dark)
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
+                ) {
+                    BasicText(
+                        stringResource(R.string.theme_mode_title),
+                        style = TextStyle(color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    BasicText(
+                        stringResource(R.string.theme_mode_hint),
+                        style = TextStyle(color = fg.copy(alpha = 0.55f), fontSize = 12.sp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (wantDark in listOf(true, false)) {
+                            val selected = dark == wantDark
+                            val fill by animateColorAsState(
+                                if (selected) accent else fg.copy(alpha = 0.10f),
+                                label = "modeFill"
+                            )
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(fill)
+                                    .bounceClick { if (!selected) AppTheme.set(context, wantDark) }
+                                    .padding(vertical = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                BasicText(
+                                    stringResource(if (wantDark) R.string.theme_mode_dark else R.string.theme_mode_light),
+                                    style = TextStyle(
+                                        color = if (selected) Color.White else fg.copy(alpha = 0.8f),
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                )
+                            }
+                        }
+                    }
                 }
             }
             Spacer(Modifier.height(16.dp))

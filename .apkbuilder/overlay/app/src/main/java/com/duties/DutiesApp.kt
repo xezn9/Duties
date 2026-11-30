@@ -1,6 +1,8 @@
 package com.duties
 
 import android.Manifest
+import android.app.Activity
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import com.duties.ui.AerisIntro
 import com.duties.ui.AppBackground
 import com.duties.ui.AppStyle
+import com.duties.ui.AppTheme
 import com.duties.ui.AuthWaveHost
 import com.duties.ui.LoginScreen
 import com.duties.ui.MainScreen
@@ -48,10 +53,21 @@ import kotlin.coroutines.cancellation.CancellationException
 @Composable
 fun DutiesApp() {
     val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
+    // dark / light: the choice of Settings > App theme, or the theme of the phone until one is chosen
+    val dark = AppTheme.resolve(isSystemInDarkTheme())
+    val view = LocalView.current
     val firebaseReady = remember { FirebaseApp.getApps(context).isNotEmpty() }
     // components without a `dark` parameter (the buttons) ask the app style for the theme of the phone
-    SideEffect { AppStyle.systemDark = dark }
+    SideEffect {
+        AppStyle.systemDark = dark
+        // the icons of the status bar / navigation bar must fit the mode of the app, not only the one of the phone
+        generateSequence(view.context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()?.window?.let { w ->
+                val c = WindowCompat.getInsetsController(w, view)
+                c.isAppearanceLightStatusBars = !dark
+                c.isAppearanceLightNavigationBars = !dark
+            }
+    }
 
     if (firebaseReady) AuthGate(dark) else SetupScreen(dark)
 }

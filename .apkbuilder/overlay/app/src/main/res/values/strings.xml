@@ -98,6 +98,10 @@
     <string name="glass_refraction_hint">انحناء الحواف كالعدسة</string>
     <string name="glass_dispersion">تقزّح الألوان</string>
     <string name="app_style_title">نمط التطبيق</string>
+    <string name="theme_mode_title">وضع التطبيق</string>
+    <string name="theme_mode_hint">داكن أو فاتح</string>
+    <string name="theme_mode_dark">داكن</string>
+    <string name="theme_mode_light">فاتح</string>
     <string name="app_style_hint">liquid glass أو iOS 27</string>
     <string name="app_style_screen_sub">اختر شكل التطبيق بالكامل</string>
     <string name="style_liquid_name">Liquid Glass</string>

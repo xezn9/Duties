@@ -36,6 +36,8 @@ class DutiesApplication : Application() {
         runCatching { com.duties.ui.GlassTheme.load(this) }
         // the app color chosen in Settings > App theme
         runCatching { com.duties.ui.AppAccent.load(this) }
+        // the app mode (dark / light) chosen in Settings > App theme
+        runCatching { com.duties.ui.AppTheme.load(this) }
         // the app style (liquid glass / iOS 27) chosen in Settings > App theme > App style
         runCatching { com.duties.ui.AppStyle.load(this) }
         // the pictures of the app-color background: downloaded ONCE from GitHub (frost_images.zip) on the first launch,
