@@ -57,20 +57,6 @@
     <string name="notif_links_hint">يفتح رابط الـ Workers داخل التطبيق</string>
     <string name="theme_row_hint">التحكم بالزجاج السائل</string>
     <!-- About the app -->
-    <string name="users_title">المستخدمين</string>
-    <string name="users_row_hint">حسابات مستخدمي التطبيق وقنواتهم (للمطوّر فقط)</string>
-    <string name="users_subtitle">عدد المستخدمين: %1$d</string>
-    <string name="users_total_label">إجمالي المستخدمين</string>
-    <string name="users_no_email">لا يوجد بريد (لم يفتح التحديث بعد)</string>
-    <string name="users_channels_count">القنوات: %1$d</string>
-    <string name="users_tap_channels">اضغط لعرض القنوات</string>
-    <string name="users_no_channels">لم ينشئ أي قناة</string>
-    <string name="users_loading">جارٍ التحميل…</string>
-    <string name="users_error">تعذّر تحميل المستخدمين، تأكد من الإنترنت ومن نشر قواعد Firestore</string>
-    <string name="users_retry">إعادة المحاولة</string>
-    <string name="users_channel_public">عامة</string>
-    <string name="users_channel_private">خاصة</string>
-    <string name="users_channel_members">%1$d عضو</string>
     <string name="support_button_title">الدعم والشكاوي</string>
     <string name="support_button_sub">راسلنا بأي مشكلة أو طلب وسنرد عليك</string>
     <string name="support_chat_subtitle">الدعم والمساعدة</string>
