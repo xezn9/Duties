@@ -439,14 +439,14 @@ private fun TabPage(
     DotsEntranceWave(dots, delayMs = cascade.base, from = waveFrom)
     // scroll state of the Create form (null while the form is closed): the title rises together with it
     var formScroll by remember { mutableStateOf<ScrollState?>(null) }
-    // In the iOS 27 style every tab stays composed (out of sight), so the entrance animations of Home already played while
-    // it was hidden. Each time Home becomes the shown tab again, [replay] goes up and its title, search button and rows
-    // come in again while the page slides in.
+    // In the iOS 27 style every tab stays composed (out of sight), so the entrance animations of Home and Create already
+    // played while they were hidden. Each time Home / Create becomes the shown tab again, [replay] goes up and its title,
+    // buttons, rows (Home) or picture, words and buttons (Create) come in again while the page slides in.
     val tabActive = LocalTabActive.current
     var replay by remember { mutableIntStateOf(0) }
     var wasActive by remember { mutableStateOf(tabActive) }
     LaunchedEffect(tabActive) {
-        if (tabActive && !wasActive && index == 0) replay++
+        if (tabActive && !wasActive && (index == 0 || index == 1)) replay++
         wasActive = tabActive
     }
     val homeCascade = remember(replay) { if (replay == 0) cascade else Cascade(HOME_REPLAY_BASE_MS) }
@@ -484,6 +484,7 @@ private fun TabPage(
                     cascade = cascade,
                     backdrop = glassBackdrop,
                     modifier = Modifier.weight(1f),
+                    replay = replay,
                     startCollapsed = rulesFolded,
                     onCollapsedChange = onRulesFolded,
                     onFormScroll = { formScroll = it },

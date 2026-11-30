@@ -196,7 +196,10 @@ private fun SettingsMain(
 
                 if (ios) {
                     Spacer(Modifier.height(8.dp))
-                    IosFooter(stringResource(R.string.theme_row_hint), dark)
+                    // the grey line under the row comes out right behind its row (it used to stay still, without animation)
+                    Emerge(delayMs = 135, modifier = Modifier.fillMaxWidth()) {
+                        IosFooter(stringResource(R.string.theme_row_hint), dark)
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
 
@@ -221,7 +224,9 @@ private fun SettingsMain(
 
                 if (ios) {
                     Spacer(Modifier.height(8.dp))
-                    IosFooter(stringResource(R.string.about_row_hint), dark)
+                    Emerge(delayMs = 180, modifier = Modifier.fillMaxWidth()) {
+                        IosFooter(stringResource(R.string.about_row_hint), dark)
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
 
