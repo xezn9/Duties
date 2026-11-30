@@ -46,13 +46,22 @@ internal object SupportChat {
      * A model that Google retired (like gemini-2.5-flash, shut down from 2026-10-16) makes the call fail, so the next one is
      * tried instead of always showing the same canned answer.
      */
-    private val MODELS = listOf("gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash")
+    private val MODELS = listOf("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite")
 
     /** Only used when NO model answered (offline AI). It is written once, never twice in a row. */
     private const val FALLBACK =
         "وصلتنا رسالتك وتم تحويلها إلى المطوّر. سنراجع طلبك ونعمل على حل المشكلة بأقرب وقت."
 
     private const val TAG = "SupportChat"
+
+    /**
+     * TEMPORARY diagnostic: while true, the canned answer carries the real reason why the AI did not answer (so it can be read on the
+     * phone without a computer). Set it to false once the AI works.
+     */
+    private const val SHOW_AI_ERROR = true
+
+    @Volatile
+    private var lastError: String? = null
 
     private const val SYSTEM = """أنت مساعد الدعم الفني لتطبيق Duties (تطبيق محادثات وقنوات لتنظيم الواجبات والمواعيد مع الأصدقاء والزملاء).
 المستخدم يراسل التطبيق نفسه ليقدّم مشكلة أو شكوى أو اقتراحاً، وأنت تحاورهُ كمحادثة حقيقية.
@@ -93,15 +102,18 @@ internal object SupportChat {
         // In the new Firebase AI SDK the signature is generateContent(prompt: Content, vararg prompts: Content): the first Content
         // is a normal parameter, so spreading the whole array alone does not compile.
         val first = history.firstOrNull() ?: return null
+        lastError = null
         val rest = history.drop(1).toTypedArray()
         val order = listOfNotNull(goodModel) + MODELS.filter { it != goodModel }
         for (name in order) {
             val text = try {
                 withTimeoutOrNull(30_000) { modelFor(name).generateContent(first, *rest).text }
+                    .also { if (it == null) lastError = "$name → timeout or empty answer" }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "model $name failed: ${e.message}", e)
+                lastError = "$name → ${e.javaClass.simpleName}: ${e.message}".take(300)
                 null
             }?.trim()
             if (!text.isNullOrEmpty()) {
@@ -267,11 +279,11 @@ internal object SupportChat {
             var reply = generate(history)
             if (reply == null) {
                 // no model answered: write the canned answer ONCE (never the same text twice in a row)
-                if (msgs.lastOrNull { isBot(it.uid) }?.text == FALLBACK) {
+                if (msgs.lastOrNull { isBot(it.uid) }?.text?.startsWith(FALLBACK) == true) {
                     synchronized(answered) { answered.remove(last.id) }
                     return@launch
                 }
-                reply = FALLBACK
+                reply = if (SHOW_AI_ERROR && lastError != null) FALLBACK + "\n\n[AI error] " + lastError else FALLBACK
             }
             runCatching {
                 val ref = FirebaseDatabase.getInstance().getReference("chats").child(roomId).child("messages").push()
