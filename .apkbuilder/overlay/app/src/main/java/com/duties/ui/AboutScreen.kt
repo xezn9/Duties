@@ -22,6 +22,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Rect
+import android.graphics.Bitmap
+import com.google.firebase.auth.FirebaseAuth
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +50,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,12 +96,34 @@ import kotlin.math.min
  * keeps the dotted background and the glass.
  */
 @Composable
-fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
+fun AboutScreen(
+    dark: Boolean,
+    onClose: () -> Unit,
+    /** My name and photo: they are used by the support chat ("الدعم والشكاوي"). */
+    senderName: String = "",
+    myPhoto: Bitmap? = null
+) {
     val context = LocalContext.current
     val fg = if (dark) Color.White else Color(0xFF101114)
     val ios = AppStyle.ios27
     val accent = AppAccent.pick(Color(0xFF0A84FF))
     val version = remember { appVersionName(context) }
+
+    // the support chat (a chat with the app itself): it opens over this page and closes back into it
+    val supportScope = rememberCoroutineScope()
+    var supportTarget by remember { mutableStateOf<ChatTarget?>(null) }
+    var supportOpen by remember { mutableStateOf(false) }
+    val openSupport: () -> Unit = go@{
+        val u = FirebaseAuth.getInstance().currentUser?.uid ?: return@go
+        if (supportTarget != null) return@go
+        supportScope.launch {
+            SupportChat.ensureRoom(u)
+            if (supportTarget == null) {
+                supportTarget = ChatTarget(SupportChat.channel(context, u), Rect.Zero) { null }
+                supportOpen = true
+            }
+        }
+    }
 
     val glassBackdrop = rememberLayerBackdrop()
     val dots = rememberDotsState()
@@ -163,6 +190,12 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
                         }
                     }
                 }
+            }
+
+            // ---- "الدعم والشكاوي": the first thing under the header, opens a chat with the app itself
+            Spacer(Modifier.height(16.dp))
+            Emerge(delayMs = 120, modifier = Modifier.fillMaxWidth()) {
+                SupportButton(dark = dark, fg = fg, backdrop = glassBackdrop, onClick = openSupport)
             }
 
             Spacer(Modifier.height(24.dp))
@@ -254,6 +287,75 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(24.dp))
+        }
+
+        // the support chat covers this page (same chat as every other one: pictures, videos, voice messages)
+        ChatMorph(
+            target = supportTarget,
+            open = supportOpen,
+            dark = dark,
+            uid = FirebaseAuth.getInstance().currentUser?.uid ?: "local",
+            senderName = senderName.ifBlank { "User" },
+            myPhoto = myPhoto,
+            channels = null,
+            onClose = { supportOpen = false },
+            onDismissed = { supportTarget = null }
+        )
+    }
+}
+
+private val SUPPORT_LOOK = FeatureLook(R.drawable.ic_chat, Color(0xFF30D158), Color(0xFF00C7BE))
+
+/** The "الدعم والشكاوي" button: a glass card with a green chat badge. */
+@Composable
+private fun SupportButton(dark: Boolean, fg: Color, backdrop: Backdrop, onClick: () -> Unit) {
+    val look = SUPPORT_LOOK
+    val shape = RoundedCornerShape(26.dp)
+    var pressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 400f),
+        label = "supportPress"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .liquidCard(backdrop, shape, dark, borderColor = look.from.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(
+                Brush.linearGradient(
+                    listOf(look.from.copy(alpha = if (dark) 0.20f else 0.13f), look.to.copy(alpha = 0.03f))
+                )
+            )
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
+                    onTap = { onClick() }
+                )
+            }
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        FeatureBadge(look, 48.dp, 24.dp, RoundedCornerShape(16.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            BasicText(
+                stringResource(R.string.support_button_title),
+                style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            )
+            Spacer(Modifier.height(2.dp))
+            BasicText(
+                stringResource(R.string.support_button_sub),
+                style = TextStyle(color = AppStyle.secondaryText(dark), fontSize = 13.sp)
+            )
         }
     }
 }

@@ -163,6 +163,20 @@ fun MainScreen(dark: Boolean, introDelayMs: Int = 200) {
     val wantedChannel = Push.openChannelId
     LaunchedEffect(wantedChannel, channels.channels) {
         val id = wantedChannel ?: return@LaunchedEffect
+        // the support chat is not a channel of the list. For a user it opens from Settings > About; the DEVELOPER gets the
+        // support rooms of the users as push notifications, and a tap opens the room here (he is a supervisor there)
+        if (SupportChat.isSupport(id)) {
+            Push.openChannelId = null
+            val me = user?.uid
+            if (profile.isDeveloper && me != null && chat == null && SupportChat.ownerOf(id) != me) {
+                val ch = SupportChat.channelForDeveloper(context, SupportChat.ownerOf(id), me)
+                if (chat == null) {
+                    chat = ChatTarget(ch, Rect.Zero) { null }
+                    chatOpen = true
+                }
+            }
+            return@LaunchedEffect
+        }
         val ch = channels.channels.firstOrNull { it.id == id } ?: return@LaunchedEffect
         if (chat == null) {
             chat = ChatTarget(ch, Rect.Zero) { null }

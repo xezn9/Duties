@@ -37,7 +37,9 @@
     //   pins/{messageId} = true : a message pinned for everybody (owner / supervisors write, members read).
     //   messages also may carry replyId / replyName / replyText when they answer another message.
     //   a voice message is a message with kind = 'audio' (+ chunks, size, dur, wave); its sound is in chatMedia like a video.
-    //   block            = { until, at, categories }: while now < until nobody can create messages / media pieces in this chat (see "block" below).
+    // SUPPORT chat (Settings > About > الدعم والشكاوي): the room chats/support_{uid} belongs to ONE user (he is its owner). The app's
+    //   Firebase AI answers are written by his phone with uid = 'duties_support' (allowed only inside his own support room).
+    //   The developer (@xezn99) is added to its members + admins so he gets the push notification and can answer.
     // The owner can delete the whole chat (when the channel is deleted).
 
     ".read": false,
@@ -218,13 +220,6 @@
           }
         },
 
-        // block = { until, at, categories }: the chat can not get new messages (or media) until `until` (ms). Written ONLY by the Worker
-        // (/report in push-worker/worker.js, with the service account that skips the rules) after it verified a report, so no app can write
-        // it. It ends by itself: the message rules compare `until` with the server time `now`. Members read it (the chat shows a note).
-        "block": {
-          ".read": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists()"
-        },
-
         // pinned messages (pinned for EVERYBODY): pins/{messageId} = true. Members read; only the owner and the supervisors write
         // (pin / unpin; a pin also goes when its message is deleted for everyone).
         "pins": {
@@ -241,8 +236,8 @@
             // CREATE: only the owner and the supervisors (a message can never be edited).
             // DELETE ("delete for everyone"): the person who sent it, the owner, or a supervisor on a message of the owner / of
             //   another supervisor (a supervisor can not delete the message of an ordinary member who used to be a supervisor).
-            ".write": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists() && ((!data.exists() && newData.exists() && (!root.child('chats').child($cid).child('block').child('until').exists() || root.child('chats').child($cid).child('block').child('until').val() <= now) && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())) || (data.exists() && !newData.exists() && (data.child('uid').val() === auth.uid || root.child('chats').child($cid).child('owner').val() === auth.uid || (root.child('chats').child($cid).child('admins').child(auth.uid).exists() && (data.child('uid').val() === root.child('chats').child($cid).child('owner').val() || root.child('chats').child($cid).child('admins').child(data.child('uid').val()).exists())))))",
-            ".validate": "newData.hasChildren(['uid', 'name', 'text', 'createdAt']) && newData.child('uid').val() === auth.uid",
+            ".write": "auth != null && root.child('chats').child($cid).child('members').child(auth.uid).exists() && ((!data.exists() && newData.exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())) || (data.exists() && !newData.exists() && (data.child('uid').val() === auth.uid || root.child('chats').child($cid).child('owner').val() === auth.uid || (root.child('chats').child($cid).child('admins').child(auth.uid).exists() && (data.child('uid').val() === root.child('chats').child($cid).child('owner').val() || root.child('chats').child($cid).child('admins').child(data.child('uid').val()).exists())))))",
+            ".validate": "newData.hasChildren(['uid', 'name', 'text', 'createdAt']) && (newData.child('uid').val() === auth.uid || ($cid === 'support_' + auth.uid && newData.child('uid').val() === 'duties_support'))",
             "uid": {
               ".validate": "newData.isString()"
             },
@@ -325,31 +320,8 @@
           // message of the owner / of another supervisor
           ".write": "auth != null && !newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('messages').child($mid).child('uid').val() === auth.uid || root.child('chats').child($cid).child('owner').val() === auth.uid || (root.child('chats').child($cid).child('admins').child(auth.uid).exists() && (root.child('chats').child($cid).child('messages').child($mid).child('uid').val() === root.child('chats').child($cid).child('owner').val() || root.child('chats').child($cid).child('admins').child(root.child('chats').child($cid).child('messages').child($mid).child('uid').val()).exists())))",
           "$i": {
-            ".write": "auth != null && !data.exists() && newData.exists() && (!root.child('chats').child($cid).child('block').child('until').exists() || root.child('chats').child($cid).child('block').child('until').val() <= now) && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && (root.child('chats').child($cid).child('owner').val() === auth.uid || root.child('chats').child($cid).child('admins').child(auth.uid).exists())",
             ".validate": "$i.matches(/^[0-9]{1,2}$/) && newData.isString() && newData.val().length <= 524288"
-          }
-        }
-      }
-    },
-
-    // reports/{channelId}/{reporterUid} = { reason, createdAt }: "report this channel" (the report button of the chat menu).
-    // Written once by the reporter himself (an ordinary member: not the owner, not a supervisor, not banned) and readable only by him
-    // (so the owner never learns who reported). The Worker (/report) reads every report with the service account, verifies them and the
-    // content of the channel, and deletes them when it decides; if the channel broke the guidelines it writes chats/{id}/block (3 days).
-    "reports": {
-      "$cid": {
-        "$uid": {
-          ".read": "auth != null && auth.uid === $uid",
-          ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && root.child('chats').child($cid).child('members').child(auth.uid).exists() && root.child('chats').child($cid).child('owner').val() !== auth.uid && !root.child('chats').child($cid).child('admins').child(auth.uid).exists() && !root.child('chats').child($cid).child('banned').child(auth.uid).exists()",
-          ".validate": "newData.hasChildren(['reason', 'createdAt'])",
-          "reason": {
-            ".validate": "newData.isString() && (newData.val() === 'violence' || newData.val() === 'abuse' || newData.val() === 'sexual' || newData.val() === 'hate' || newData.val() === 'child' || newData.val() === 'scam' || newData.val() === 'spam' || newData.val() === 'other')"
-          },
-          "createdAt": {
-            ".validate": "newData.val() === now"
-          },
-          "$other": {
-            ".validate": false
           }
         }
       }

@@ -42,11 +42,11 @@ import com.duties.R
  *   - the options are in grouped rounded cards (one icon + one label per row, a thin line between two rows).
  *
  * The options: بحث عن رسالة (opens the search bar, ChatSearch.kt), خلفية المحادثة (opens the background picker,
- * ChatBackgroundSheet.kt), إلى البداية, إلى النهاية, الإبلاغ عن القناة (opens ReportSheet.kt; only for ordinary members:
- * the owner and the supervisors do not see it) and مغادرة القناة.
+ * ChatBackgroundSheet.kt), إلى البداية, إلى النهاية and مغادرة القناة. The search and the background do something;
+ * the others are empty for now (they only close the sheet).
  */
 
-internal enum class ChatMenuItem { Search, Background, ToStart, ToEnd, Report, Leave }
+internal enum class ChatMenuItem { Search, Background, ToStart, ToEnd, Leave }
 
 private class SheetRowDef(
     val item: ChatMenuItem,
@@ -70,9 +70,6 @@ private val SHEET_GROUPS: List<List<SheetRowDef>> = listOf(
     )
 )
 
-/** The report row: only people who are not the owner / a supervisor of the channel get it (above "leave"). */
-private val REPORT_ROW = SheetRowDef(ChatMenuItem.Report, R.drawable.ic_flag, R.string.chat_menu_report)
-
 /**
  * [visible] = true opens it (it springs up), false closes it (it slides down). [onDismiss] is called when the person
  * closes it (X, a tap outside, Back, a drag down): the caller sets [visible] to false. [onItem] = an option was tapped
@@ -83,7 +80,6 @@ internal fun ChatMenuSheet(
     visible: Boolean,
     channel: Channel,
     dark: Boolean,
-    showReport: Boolean = false,
     onDismiss: () -> Unit,
     onItem: (ChatMenuItem) -> Unit
 ) {
@@ -91,9 +87,6 @@ internal fun ChatMenuSheet(
     val fg = IosSheetColors.fg(dark)
     val sub = IosSheetColors.sub(dark)
     val line = fg.copy(alpha = 0.12f)
-    val groups = remember(showReport) {
-        if (showReport) SHEET_GROUPS.dropLast(1) + listOf(listOf(REPORT_ROW) + SHEET_GROUPS.last()) else SHEET_GROUPS
-    }
 
     IosBottomSheet(visible = visible, dark = dark, onDismiss = onDismiss) {
         // header: photo + name + members (right), X (left)
@@ -116,7 +109,8 @@ internal fun ChatMenuSheet(
                     style = TextStyle(color = fg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 )
                 BasicText(
-                    stringResource(R.string.chat_members, channel.memberCount),
+                    if (SupportChat.isSupport(channel.id)) stringResource(R.string.support_chat_subtitle)
+                    else stringResource(R.string.chat_members, channel.memberCount),
                     maxLines = 1,
                     style = TextStyle(color = sub, fontSize = 16.sp)
                 )
@@ -135,6 +129,8 @@ internal fun ChatMenuSheet(
         Spacer(Modifier.height(28.dp))
 
         // the groups
+        // the support chat can not be left: the last group (Leave) is not shown there
+        val groups = if (SupportChat.isSupport(channel.id)) SHEET_GROUPS.dropLast(1) else SHEET_GROUPS
         groups.forEachIndexed { gi, group ->
             if (gi > 0) Spacer(Modifier.height(28.dp))
             Column(
