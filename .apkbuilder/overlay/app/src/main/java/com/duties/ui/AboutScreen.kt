@@ -1,6 +1,11 @@
 package com.duties.ui
 
 import android.content.Context
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.foundation.layout.offset
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -238,11 +243,10 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Emerge(delayMs = 1000 + i * 70, modifier = Modifier.fillMaxWidth()) {
                     AboutFeatureCard(
-                        number = i + 1,
+                        index = i,
                         title = title,
                         body = body,
                         fg = fg,
-                        accent = accent,
                         dark = dark,
                         backdrop = glassBackdrop
                     )
@@ -253,53 +257,175 @@ fun AboutScreen(dark: Boolean, onClose: () -> Unit) {
     }
 }
 
-/** One feature: a numbered accent badge, the bold title and the description, inside a glass card. */
+/** The look of one feature: its icon and the two colors of its gradient. Every card has its own. */
+private class FeatureLook(@DrawableRes val icon: Int, val from: Color, val to: Color)
+
+private val FEATURE_LOOKS = listOf(
+    FeatureLook(R.drawable.ic_globe, Color(0xFF0A84FF), Color(0xFF64D2FF)),         // channels: blue
+    FeatureLook(R.drawable.ic_link, Color(0xFFBF5AF2), Color(0xFF5E5CE6)),          // invites: violet
+    FeatureLook(R.drawable.ic_chat, Color(0xFF30D158), Color(0xFF00C7BE)),          // chat: green
+    FeatureLook(R.drawable.ic_reply, Color(0xFFFF9F0A), Color(0xFFFF6A3D)),         // message tools: orange
+    FeatureLook(R.drawable.ic_file, Color(0xFF32ADE6), Color(0xFF5E5CE6)),          // archive: sky
+    FeatureLook(R.drawable.ic_lock, Color(0xFFFF453A), Color(0xFFFF2D78)),          // permissions: red
+    FeatureLook(R.drawable.ic_tab_home, Color(0xFF5E5CE6), Color(0xFFBF5AF2)),      // chat list: indigo
+    FeatureLook(R.drawable.ic_notifications, Color(0xFFFFB800), Color(0xFFFF375F)), // notifications: amber
+    FeatureLook(R.drawable.ic_palette, Color(0xFFFF2D78), Color(0xFFBF5AF2)),       // look: pink
+    FeatureLook(R.drawable.ic_tab_account, Color(0xFF00C7BE), Color(0xFF0A84FF))    // profile: teal
+)
+
+/** A gradient badge with the feature's icon (white, with a lit edge). */
+@Composable
+private fun FeatureBadge(look: FeatureLook, size: Dp, iconSize: Dp, shape: Shape) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(look.from, look.to)))
+            .border(
+                1.dp,
+                Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.6f), Color.White.copy(alpha = 0.05f))),
+                shape
+            ),
+        contentAlignment = Alignment.Center
+    ) { GlyphIcon(look.icon, Color.White, iconSize) }
+}
+
+/** The number of the feature, drawn in its own color ("01", "02", ...). */
+@Composable
+private fun FeatureNumber(number: Int, look: FeatureLook, size: TextUnit, alpha: Float) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        BasicText(
+            "%02d".format(number),
+            style = TextStyle(
+                brush = Brush.linearGradient(listOf(look.from.copy(alpha = alpha), look.to.copy(alpha = alpha))),
+                fontSize = size,
+                fontWeight = FontWeight.Black
+            )
+        )
+    }
+}
+
+@Composable
+private fun FeatureBody(text: String, fg: Color) {
+    BasicText(
+        text,
+        style = TextStyle(
+            color = fg.copy(alpha = 0.74f),
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+            textAlign = TextAlign.Start
+        )
+    )
+}
+
+/**
+ * One feature card. Every card has its own colors and icon, and the layout changes every card (four layouts):
+ *  0. a banner: a gradient strip on top with the icon (big and faint behind) and the title in white,
+ *  1. a side badge: a rounded-square gradient badge beside the text,
+ *  2. a hero: a big round badge with a huge faint number opposite it,
+ *  3. a watermark: the card is tinted and a giant faint icon sits in its corner.
+ */
 @Composable
 private fun AboutFeatureCard(
-    number: Int,
+    index: Int,
     title: String,
     body: String,
     fg: Color,
-    accent: Color,
     dark: Boolean,
-    backdrop: com.kyant.backdrop.Backdrop
+    backdrop: Backdrop
 ) {
-    Row(
+    val look = FEATURE_LOOKS[index % FEATURE_LOOKS.size]
+    val number = index + 1
+    val shape = RoundedCornerShape(28.dp)
+    val tint = Brush.linearGradient(
+        listOf(look.from.copy(alpha = if (dark) 0.20f else 0.13f), look.to.copy(alpha = 0.03f))
+    )
+    Box(
         Modifier
             .fillMaxWidth()
-            .liquidCard(backdrop, RoundedCornerShape(26.dp), dark)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.Top
+            .liquidCard(backdrop, shape, dark, borderColor = look.from.copy(alpha = 0.35f))
+            .clip(shape)
+            .background(tint)
     ) {
-        Box(
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(accent.copy(alpha = 0.18f))
-                .border(1.dp, accent.copy(alpha = 0.55f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            BasicText(
-                number.toString(),
-                style = TextStyle(color = accent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            )
-        }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            BasicText(
-                title,
-                style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            )
-            Spacer(Modifier.height(6.dp))
-            BasicText(
-                body,
-                style = TextStyle(
-                    color = fg.copy(alpha = 0.74f),
-                    fontSize = 15.sp,
-                    lineHeight = 24.sp,
-                    textAlign = TextAlign.Start
+        when (index % 4) {
+            0 -> Column(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(88.dp)
+                        .background(Brush.linearGradient(listOf(look.from, look.to)))
+                ) {
+                    GlyphIcon(
+                        look.icon, Color.White.copy(alpha = 0.22f), 120.dp,
+                        Modifier.align(Alignment.CenterEnd).offset(x = 22.dp)
+                    )
+                    Row(
+                        Modifier.align(Alignment.CenterStart).padding(horizontal = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        GlyphIcon(look.icon, Color.White, 28.dp)
+                        Spacer(Modifier.width(10.dp))
+                        BasicText(
+                            title,
+                            style = TextStyle(color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp)) { FeatureBody(body, fg) }
+            }
+
+            1 -> Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
+                FeatureBadge(look, 54.dp, 26.dp, RoundedCornerShape(18.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BasicText(
+                            title,
+                            modifier = Modifier.weight(1f),
+                            style = TextStyle(color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        )
+                        FeatureNumber(number, look, 14.sp, 0.9f)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    FeatureBody(body, fg)
+                }
+            }
+
+            2 -> Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FeatureBadge(look, 64.dp, 30.dp, CircleShape)
+                    Spacer(Modifier.weight(1f))
+                    FeatureNumber(number, look, 46.sp, 0.40f)
+                }
+                Spacer(Modifier.height(14.dp))
+                BasicText(
+                    title,
+                    style = TextStyle(color = fg, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 )
-            )
+                Spacer(Modifier.height(6.dp))
+                FeatureBody(body, fg)
+            }
+
+            else -> {
+                GlyphIcon(
+                    look.icon, look.from.copy(alpha = 0.13f), 160.dp,
+                    Modifier.align(Alignment.BottomEnd).offset(x = 34.dp, y = 34.dp)
+                )
+                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FeatureBadge(look, 42.dp, 21.dp, CircleShape)
+                        Spacer(Modifier.width(12.dp))
+                        BasicText(
+                            title,
+                            modifier = Modifier.weight(1f),
+                            style = TextStyle(color = fg, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        )
+                        FeatureNumber(number, look, 16.sp, 0.9f)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FeatureBody(body, fg)
+                }
+            }
         }
     }
 }
