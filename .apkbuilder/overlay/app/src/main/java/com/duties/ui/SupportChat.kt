@@ -90,10 +90,14 @@ internal object SupportChat {
 
     /** Asks the models one after the other; returns the first answer, or null if none of them answered. */
     private suspend fun generate(history: List<Content>): String? {
+        // In the new Firebase AI SDK the signature is generateContent(prompt: Content, vararg prompts: Content): the first Content
+        // is a normal parameter, so spreading the whole array alone does not compile.
+        val first = history.firstOrNull() ?: return null
+        val rest = history.drop(1).toTypedArray()
         val order = listOfNotNull(goodModel) + MODELS.filter { it != goodModel }
         for (name in order) {
             val text = try {
-                withTimeoutOrNull(30_000) { modelFor(name).generateContent(*history.toTypedArray()).text }
+                withTimeoutOrNull(30_000) { modelFor(name).generateContent(first, *rest).text }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Throwable) {
