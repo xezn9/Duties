@@ -402,6 +402,39 @@
     <string name="chat_menu_start">إلى البداية</string>
     <string name="chat_menu_end">إلى النهاية</string>
     <string name="chat_menu_leave">مغادرة القناة</string>
+    <string name="chat_menu_report">الإبلاغ عن القناة</string>
+
+    <!-- البلاغ عن قناة -->
+    <string name="report_title">الإبلاغ عن القناة</string>
+    <string name="report_subtitle">اختر سبب البلاغ. بلاغك سري ولن يعرف مالك القناة من أرسله.</string>
+    <string name="report_violence">العنف</string>
+    <string name="report_violence_hint">تهديد أو تحريض أو مشاهد عنف</string>
+    <string name="report_abuse">الإساءة والتحرش</string>
+    <string name="report_abuse_hint">شتائم أو تنمّر أو استهداف أشخاص</string>
+    <string name="report_sexual">محتوى إباحي</string>
+    <string name="report_sexual_hint">صور أو كلام جنسي صريح</string>
+    <string name="report_hate">خطاب كراهية</string>
+    <string name="report_hate_hint">تمييز أو تحريض ضد فئة أو دين أو عرق</string>
+    <string name="report_child">إساءة تخص الأطفال</string>
+    <string name="report_child_hint">أي محتوى جنسي أو استغلال لقاصرين</string>
+    <string name="report_scam">احتيال أو انتحال</string>
+    <string name="report_scam_hint">نصب أو روابط خبيثة أو انتحال شخصية</string>
+    <string name="report_spam">رسائل مزعجة</string>
+    <string name="report_spam_hint">إعلانات أو تكرار مزعج</string>
+    <string name="report_other">سبب آخر</string>
+    <string name="report_other_hint">مخالفة أخرى للإرشادات</string>
+    <string name="report_sending">جارٍ إرسال البلاغ…</string>
+    <string name="report_done_title">وصلنا بلاغك</string>
+    <string name="report_done_msg">سنفحص محتوى القناة. إذا ثبتت المخالفة تُمنع القناة من الرسائل 3 أيام.</string>
+    <string name="report_already_title">بلّغت عن هذه القناة قبل</string>
+    <string name="report_already_msg">بلاغك السابق ما زال قيد الفحص، ما تحتاج تعيده.</string>
+    <string name="report_failed_title">ما انرسل البلاغ</string>
+    <string name="report_failed_msg">تأكد من الإنترنت وحاول مرة ثانية.</string>
+    <string name="report_try_again">إعادة المحاولة</string>
+    <string name="chat_send_blocked_days">القناة ممنوعة من الرسائل بسبب مخالفة الإرشادات. تبقّى %1$d يوم و%2$d ساعة</string>
+    <string name="chat_send_blocked_days_only">القناة ممنوعة من الرسائل بسبب مخالفة الإرشادات. تبقّى %1$d يوم</string>
+    <string name="chat_send_blocked_hours">القناة ممنوعة من الرسائل بسبب مخالفة الإرشادات. تبقّى %1$d ساعة</string>
+    <string name="chat_send_blocked_soon">القناة ممنوعة من الرسائل بسبب مخالفة الإرشادات. تبقّى أقل من ساعة</string>
 
     <!-- chat: background picker (ChatBackgroundSheet.kt) -->
     <string name="chat_bg_subtitle">تظهر في كل المحادثات</string>

@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -579,6 +580,41 @@ private fun ChatContent(
             bgRequested = false
         }
     }
+    // "الإبلاغ عن القناة" row of the menu: the menu closes first, then the report sheet (ReportSheet.kt) comes up
+    var reportOpen by remember { mutableStateOf(false) }
+    var reportRequested by remember { mutableStateOf(false) }
+    var reportUi by remember { mutableStateOf(ReportUi.Idle) }
+    val reportScope = rememberCoroutineScope()
+    LaunchedEffect(reportRequested) {
+        if (reportRequested) {
+            delay(240)
+            reportUi = ReportUi.Idle
+            reportOpen = true
+            reportRequested = false
+        }
+    }
+    // once the report is received (or was already sent) the sheet closes by itself
+    LaunchedEffect(reportUi) {
+        if (reportUi == ReportUi.Done || reportUi == ReportUi.Already) {
+            delay(2400)
+            reportOpen = false
+        }
+    }
+    // the 3-day block of a channel that broke the guidelines (Moderation.kt): the database refuses new messages while it lasts,
+    // so the writing bar is replaced by a note. blockLeft = milliseconds left (0 = no block); it ticks until the block ends.
+    val block = remember(channel.id) { ChannelBlockState(channel.id) }
+    DisposableEffect(block) {
+        block.start()
+        onDispose { block.stop() }
+    }
+    val blockLeft by produceState(0L, block.until) {
+        while (true) {
+            val left = block.remaining()
+            value = left
+            if (left <= 0L) break
+            delay(minOf(left + 50L, 30_000L))
+        }
+    }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var resultPos by remember { mutableIntStateOf(0) }              // 0 = the newest message that was found
@@ -893,7 +929,7 @@ private fun ChatContent(
                     .onSizeChanged { bottomPx = it.height }
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             )
-        } else if (!canWrite) {
+        } else if (!canWrite || blockLeft > 0L) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -915,8 +951,19 @@ private fun ChatContent(
                 ) {
                     GlyphIcon(R.drawable.ic_lock, sub, 18.dp)
                     Spacer(Modifier.width(8.dp))
+                    val lockText = if (blockLeft > 0L) {
+                        val hoursLeft = ((blockLeft + 3_599_999L) / 3_600_000L).toInt()
+                        val daysLeft = hoursLeft / 24
+                        val extraHours = hoursLeft % 24
+                        when {
+                            hoursLeft <= 0 -> stringResource(R.string.chat_send_blocked_soon)
+                            daysLeft == 0 -> stringResource(R.string.chat_send_blocked_hours, hoursLeft)
+                            extraHours == 0 -> stringResource(R.string.chat_send_blocked_days_only, daysLeft)
+                            else -> stringResource(R.string.chat_send_blocked_days, daysLeft, extraHours)
+                        }
+                    } else stringResource(R.string.chat_send_locked)
                     BasicText(
-                        stringResource(R.string.chat_send_locked),
+                        lockText,
                         style = TextStyle(color = sub, fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                     )
                 }
@@ -1153,6 +1200,7 @@ private fun ChatContent(
             visible = menuOpen,
             channel = channel,
             dark = dark,
+            showReport = !channel.canWrite(uid),
             onDismiss = { menuOpen = false },
             onItem = { item ->
                 menuOpen = false
@@ -1170,6 +1218,8 @@ private fun ChatContent(
                         menuJump = 2
                     }
                     // leave the channel: the host asks "are you sure?" (iOS 27 alert) and then leaves and closes the chat
+                    // report the channel: the menu closes first, then the reasons sheet comes up (ReportSheet.kt)
+                    ChatMenuItem.Report -> reportRequested = true
                     ChatMenuItem.Leave -> onLeave()
                 }
             }
@@ -1180,6 +1230,19 @@ private fun ChatContent(
             visible = bgOpen,
             dark = dark,
             onDismiss = { bgOpen = false }
+        )
+
+        // ---------------- the report sheet (opens from the menu): the reasons; the report goes to the database and to the Worker
+        ReportSheet(
+            visible = reportOpen,
+            dark = dark,
+            ui = reportUi,
+            onDismiss = { reportOpen = false },
+            onPick = { reason ->
+                reportUi = ReportUi.Sending
+                reportScope.launch { reportUi = ChannelReports.report(channel.id, uid, reason) }
+            },
+            onRetry = { reportUi = ReportUi.Idle }
         )
 
         // ---------------- full screen picture / video (over everything in the chat)
