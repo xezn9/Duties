@@ -1,7 +1,9 @@
 package com.duties.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,15 +33,22 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.toImageBitmap
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,6 +61,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -60,7 +70,6 @@ import androidx.compose.runtime.withFrameNanos
 import com.duties.R
 import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
-import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -81,12 +90,17 @@ import kotlin.math.sqrt
  * "VIEW SHOWREEL" and the line after it. Only the close button stays (the page needs a way out).
  */
 
-private const val CARD_W = 2.1f
-private const val CARD_H = 1.32f
+private const val CARD_W = 3.1f
+private const val CARD_H = 1.949f
 private const val STEP = CARD_W + 0.03f
 private const val RIB_A = 0.14f
 private const val RIB_B = 0.63f
 private const val TRACK_SCREENS = 6f
+private const val NX = 28          // mesh columns of a card (it bends along the ribbon, like the site's 28x3 plane)
+private const val NY = 3
+private const val GZ = 8f          // depth of the grid
+private const val HALF_W = 0.561f  // half of the view width per unit of depth (same camera as the site)
+private const val VERT_COUNT = (NX + 1) * (NY + 1)
 
 private fun vnClamp(x: Float, a: Float = 0f, b: Float = 1f) = min(b, max(a, x))
 private fun vnMix(a: Float, b: Float, t: Float) = a + (b - a) * t
@@ -261,13 +275,11 @@ private fun AboutStage(
     val dens = LocalDensity.current
     val baseWdp = 190.dp
     val baseHdp = baseWdp * (CARD_H / CARD_W)
-    val baseWpx = with(dens) { baseWdp.toPx() }
     val fs = 56.sp
     val fsPx = with(dens) { fs.toPx() }
     val n = features.size
     val cols = 2
     val rows = (n + cols - 1) / cols
-    val poses = remember(n) { List(n) { CardPose() } }
 
     // the stage is always left-to-right (like the site); the Arabic words still read right-to-left by themselves
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -365,31 +377,72 @@ private fun AboutStage(
                 )
             }
 
-            // the ribbon of feature cards: sweeps through space, then lands in the grid
+            // the faces of the cards: each one is drawn once into a bitmap (invisible here) ...
+            val faces = remember(n) { mutableStateListOf<Bitmap?>().apply { repeat(n) { add(null) } } }
+            val padDp = 3.dp // transparent margin so the bent edges are smooth (anti-aliased)
+            val padX = padDp.value / baseWdp.value
+            val padY = padDp.value / baseHdp.value
             features.forEachIndexed { i, (title, _) ->
                 val look = FEATURE_LOOKS[i % FEATURE_LOOKS.size]
+                val layer = rememberGraphicsLayer()
+                LaunchedEffect(dark, title) {
+                    var tries = 0
+                    while (layer.size == IntSize.Zero && tries < 60) { withFrameNanos { }; tries++ }
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    try {
+                        val src = layer.toImageBitmap().asAndroidBitmap()
+                        faces[i] = if (src.config == Bitmap.Config.HARDWARE) {
+                            src.copy(Bitmap.Config.ARGB_8888, false) ?: src
+                        } else src
+                    } catch (_: Throwable) {
+                    }
+                }
                 Box(
                     Modifier
-                        .size(baseWdp, baseHdp)
-                        .graphicsLayer {
-                            val ps = poses[i]
-                            poseCard(i, n, p.value, wPx, hPx, cols, rows, baseWpx, path, ps)
-                            if (!ps.visible) {
-                                alpha = 0f
-                            } else {
-                                alpha = 1f
-                                translationX = ps.x - size.width / 2f
-                                translationY = ps.y - size.height / 2f
-                                scaleX = ps.scale
-                                scaleY = ps.scale
-                                rotationY = ps.rotY
-                                rotationZ = ps.rotZ
-                                cameraDistance = 14f * density
-                            }
-                        }
+                        .size(baseWdp + padDp * 2, baseHdp + padDp * 2)
+                        .drawWithContent { layer.record { this@drawWithContent.drawContent() } }
                 ) {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                        RibbonCard(i + 1, title, look, dark, ink, mid, baseWdp, baseHdp)
+                    Box(Modifier.padding(padDp)) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            RibbonCard(i + 1, title, look, dark, ink, mid, baseWdp, baseHdp)
+                        }
+                    }
+                }
+            }
+
+            // ... then every card is bent along the ribbon as a mesh (like the site), sweeps through space and lands in the grid
+            val paint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+            }
+            val meshes = remember(n) { List(n) { CardMesh() } }
+            val order = remember(n) { IntArray(n) }
+            Canvas(Modifier.fillMaxSize()) {
+                val pp = p.value
+                var cnt = 0
+                for (i in 0 until n) {
+                    val m = meshes[i]
+                    m.visible = false
+                    if (faces[i] == null) continue
+                    meshCard(i, n, pp, wPx, hPx, cols, rows, padX, padY, path, m)
+                    if (m.visible) order[cnt++] = i
+                }
+                // far cards first, near cards on top
+                for (a in 1 until cnt) {
+                    val v = order[a]
+                    var b = a - 1
+                    while (b >= 0 && meshes[order[b]].depth < meshes[v].depth) {
+                        order[b + 1] = order[b]
+                        b--
+                    }
+                    order[b + 1] = v
+                }
+                drawIntoCanvas { canvas ->
+                    val nc = canvas.nativeCanvas
+                    for (a in 0 until cnt) {
+                        val i = order[a]
+                        val bmp = faces[i] ?: continue
+                        nc.drawBitmapMesh(bmp, NX, NY, meshes[i].out, 0, null, 0, paint)
                     }
                 }
             }
@@ -409,7 +462,7 @@ private fun RibbonCard(
     w: Dp,
     h: Dp
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(4.dp)
     Box(
         Modifier
             .size(w, h)
@@ -582,13 +635,12 @@ private fun FeatureBadge(look: FeatureLook, size: Dp, iconSize: Dp, edge: Color)
 //  THE RIBBON: its path in space and the pose of every card (same maths as the site)
 // =====================================================================================================
 
-private class CardPose {
+/** The bent mesh of one card: screen positions of its (NX+1)*(NY+1) vertices. */
+private class CardMesh {
+    val raw = FloatArray(VERT_COUNT * 2)
+    val out = FloatArray(VERT_COUNT * 2)
     var visible = false
-    var x = 0f
-    var y = 0f
-    var scale = 1f
-    var rotY = 0f
-    var rotZ = 0f
+    var depth = 0f
 }
 
 /** The curve the ribbon follows (a long loop that passes close to the camera), sampled evenly by length. */
@@ -648,10 +700,10 @@ private class RibbonPath {
             ys[i] = dy[j] + (dy[j + 1] - dy[j]) * k
             zs[i] = dz[j] + (dz[j + 1] - dz[j]) * k
         }
-        // directions: wide central differences (smooth, so the cards do not jerk when the curve turns)
+        // directions: short central differences (the cards bend along the curve, so they must follow it closely)
         for (i in 0..n) {
-            val a = max(0, i - 18)
-            val b = min(n, i + 18)
+            val a = max(0, i - 3)
+            val b = min(n, i + 3)
             val vx = xs[b] - xs[a]
             val vy = ys[b] - ys[a]
             val vz = zs[b] - zs[a]
@@ -681,56 +733,101 @@ private class RibbonPath {
 }
 
 /**
- * Where card [i] is for the progress [pp]: on the ribbon while it travels, then flying to its slot in the grid.
- * Positions are in pixels (the centre of the card), the scale is relative to the card's base width.
+ * Bends card [i] for the progress [pp] (exactly the maths of the site): while it travels, every vertex of the card
+ * sits on the ribbon curve (so the card follows the curve, upright); after that it flies to its slot in the grid.
+ * The result is the card's mesh in screen pixels (in [m]).
  */
-private fun poseCard(
+private fun meshCard(
     i: Int, n: Int, pp: Float, wPx: Float, hPx: Float, cols: Int, rows: Int,
-    baseWpx: Float, path: RibbonPath, o: CardPose
+    padX: Float, padY: Float, path: RibbonPath, m: CardMesh
 ) {
     val total = path.length + n * STEP
     val head = vnMix(0f, total, vnSpan(pp, RIB_A, RIB_B))
     val s = head - i * STEP
     val end = path.length - CARD_W
+    val k = wPx / (2f * HALF_W) // pixels per unit at depth 1
+    val r = m.raw
     if (s < end) {
-        o.visible = s > CARD_W
-        if (!o.visible) return
-        path.at(s)
-        val d = max(0.5f, -path.oz)
-        val ppu = wPx / (2f * 0.561f * d) // pixels per world unit at that depth
-        o.x = wPx / 2f + path.ox * ppu
-        o.y = hPx / 2f - path.oy * ppu
-        o.scale = ppu * CARD_W / baseWpx
-        // the card turns with the curve; seen from behind it is turned back so the text never reads mirrored
-        val sg = if (path.otx < 0f) -1f else 1f
-        val yaw = Math.toDegrees(atan2((-path.otz * sg).toDouble(), (path.otx * sg).toDouble())).toFloat()
-        o.rotY = yaw.coerceIn(-80f, 80f)
-        o.rotZ = 0f
+        m.visible = s > CARD_W
+        if (!m.visible) return
+        for (iy in 0..NY) {
+            val lv = (0.5f - iy / NY.toFloat()) * (1f + 2f * padY)
+            for (ix in 0..NX) {
+                val lu = (ix / NX.toFloat() - 0.5f) * (1f + 2f * padX)
+                path.at(s + lu * CARD_W)
+                // keep the sheet upright, leaning a little into the turn
+                val ty = path.oty
+                var ux = -ty * path.otx
+                var uy = 1f - ty * path.oty
+                var uz = -ty * path.otz
+                val ul = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-6f)
+                ux /= ul; uy /= ul; uz /= ul
+                val px = path.ox + ux * lv * CARD_H
+                val py = path.oy + uy * lv * CARD_H
+                val pz = path.oz + uz * lv * CARD_H
+                val d = max(0.5f, -pz)
+                val idx = (iy * (NX + 1) + ix) * 2
+                r[idx] = wPx / 2f + px * k / d
+                r[idx + 1] = hPx / 2f - py * k / d
+                if (ix == NX / 2 && iy == 0) m.depth = -path.oz
+            }
+        }
     } else {
         val st = vnMix(RIB_A, RIB_B, (end + i * STEP) / total)
         val q = vnOut(vnSpan(pp, st, st + 0.13f))
-        o.visible = q > 0.001f
-        if (!o.visible) return
-        val gw = wPx * 0.88f
+        m.visible = q > 0.001f
+        if (!m.visible) return
+        val vw = 2f * HALF_W * GZ
+        val vh = vw * hPx / wPx
+        val gw = vw * 0.93f
         val gap = gw * 0.017f
         val cw = (gw - gap * (cols - 1)) / cols
         val ch = cw / (CARD_W / CARD_H)
         val gh = ch * rows + gap * 1.6f * (rows - 1)
         val c = i % cols
-        val r = i / cols
+        val rr = i / cols
         val gx = -gw / 2f + cw / 2f + c * (cw + gap)
-        val gy = gh / 2f - ch / 2f - r * (ch + gap * 1.6f)
-        val dx = (c - (cols - 1) / 2f) * 1.2f
-        val dy = if (r < rows / 2f) 1f else -1f
-        val ox = dx * wPx * 0.62f * (1f - q)
-        val oy = dy * hPx * (if (c == 1) 0.95f else 0.34f) * (1f - q)
-        val k = (c - 1).toFloat()
-        val tilt = (1f - q) * 0.22f * (if (k == 0f) 0.5f else k) * dy
-        o.x = wPx / 2f + gx + ox
-        o.y = hPx / 2f - (gy + oy)
-        o.scale = cw / baseWpx
-        o.rotY = 0f
-        o.rotZ = -Math.toDegrees(tilt.toDouble()).toFloat()
+        val gy = gh / 2f - ch / 2f - rr * (ch + gap * 1.6f)
+        val dxk = (c - (cols - 1) / 2f) * 1.2f
+        val dyk = if (rr < rows / 2f) 1f else -1f
+        val ox = dxk * vw * 0.62f * (1f - q)
+        val oy = dyk * vh * (if (c == 1) 0.95f else 0.34f) * (1f - q)
+        val kk = (c - 1).toFloat()
+        val tilt = (1f - q) * 0.22f * (if (kk == 0f) 0.5f else kk) * dyk
+        val cs = cos(tilt)
+        val sn = sin(tilt)
+        for (iy in 0..NY) {
+            val y = (0.5f - iy / NY.toFloat()) * ch * (1f + 2f * padY)
+            for (ix in 0..NX) {
+                val x = (ix / NX.toFloat() - 0.5f) * cw * (1f + 2f * padX)
+                val wx = gx + ox + x * cs - y * sn
+                val wy = gy + oy + x * sn + y * cs
+                val d = GZ + (1f - q) * 0.6f * sin(ix / NX.toFloat() * Math.PI.toFloat())
+                val idx = (iy * (NX + 1) + ix) * 2
+                r[idx] = wPx / 2f + wx * k / d
+                r[idx + 1] = hPx / 2f - wy * k / d
+                if (ix == NX / 2 && iy == 0) m.depth = d
+            }
+        }
+    }
+    // seen from behind the card would read mirrored: turn the texture back (like the site does)
+    val tl = 0
+    val tr = NX * 2
+    val bl = NY * (NX + 1) * 2
+    val br = (NY * (NX + 1) + NX) * 2
+    val ax = (r[tr] + r[br] - r[tl] - r[bl]) / 2f
+    val ay = (r[tr + 1] + r[br + 1] - r[tl + 1] - r[bl + 1]) / 2f
+    val bx = (r[bl] + r[br] - r[tl] - r[tr]) / 2f
+    val by = (r[bl + 1] + r[br + 1] - r[tl + 1] - r[tr + 1]) / 2f
+    val mirrored = ax * by - ay * bx < 0f
+    val o = m.out
+    for (iy in 0..NY) {
+        for (ix in 0..NX) {
+            val src = (iy * (NX + 1) + (if (mirrored) NX - ix else ix)) * 2
+            val dst = (iy * (NX + 1) + ix) * 2
+            o[dst] = r[src]
+            o[dst + 1] = r[src + 1]
+        }
     }
 }
 
