@@ -107,6 +107,8 @@ fun MainScreen(dark: Boolean, introDelayMs: Int = 200) {
     val profile = rememberProfileState(user?.uid ?: "local", user?.displayName, user?.email)
     // channels of this account (Firestore): created in the Create tab, shown as a chat list in Home
     val channels = remember { ChannelsState(user?.uid ?: "local") }
+    // archived / muted channels of this account (saved on the phone): loaded before the first frame of Home
+    remember(user?.uid) { if (user != null) ChannelPrefs.load(context, user.uid) }
     DisposableEffect(channels) {
         if (user != null) channels.start()
         onDispose { channels.stop() }

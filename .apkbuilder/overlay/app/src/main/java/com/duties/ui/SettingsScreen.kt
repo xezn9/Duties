@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -56,6 +58,8 @@ private val AboutTintDark = Color(0xFF7D7AFF)
 private val AboutTintLight = Color(0xFF5856D6)
 private val AccountTintDark = Color(0xFF30D158)
 private val AccountTintLight = Color(0xFF28B446)
+private val DeveloperTintDark = Color(0xFFFF9F0A)
+private val DeveloperTintLight = Color(0xFFFF9500)
 private val NotifTintDark = Color(0xFFFFB340)
 private val NotifTintLight = Color(0xFFFF9500)
 
@@ -65,9 +69,9 @@ private val NotifTintLight = Color(0xFFFF9500)
  * that button and its parts come out of the same point (Emerge). It has the same black dotted background
  * as the Home tab (the dots light up under the finger, drift and ripple when the page opens).
  *
- * Four options: "App theme" (opens the glass page, which grows out of its row), "About the app" (opens the
- * About page, which grows out of its row the same way), "Account" (disable / delete the account, see
- * AccountSettingsScreen) and sign out (asks for confirmation with the liquid glass dialog).
+ * Five options, in this order: "Account" (disable / delete the account, see AccountSettingsScreen), "App theme" (opens
+ * the glass page), "App developer" (his photo, name and accounts, see DeveloperScreen), "About the app" (each one grows
+ * out of its row) and sign out (asks for confirmation with the liquid glass dialog).
  */
 @Composable
 fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> Unit) {
@@ -83,6 +87,7 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
             detail = { page ->
                 when (page) {
                     "about" -> AboutScreen(dark, onClose = { push.close() })
+                    "developer" -> DeveloperScreen(dark, onClose = { push.close() })
                     "account" -> AccountSettingsScreen(dark, onClose = { push.close() })
                     else -> ThemeScreen(dark, onClose = { push.close() })
                 }
@@ -93,6 +98,7 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
                 onClose = onClose,
                 onTheme = { from -> push.open("theme", from) },
                 onAbout = { from -> push.open("about", from) },
+                onDeveloper = { from -> push.open("developer", from) },
                 onAccount = { from -> push.open("account", from) }
             )
         }
@@ -105,6 +111,7 @@ private fun SettingsMain(
     onClose: () -> Unit,
     onTheme: (Rect?) -> Unit,
     onAbout: (Rect?) -> Unit,
+    onDeveloper: (Rect?) -> Unit,
     onAccount: (Rect?) -> Unit
 ) {
     val context = LocalContext.current
@@ -114,6 +121,7 @@ private fun SettingsMain(
     val themeTint = AppAccent.pick(if (dark) ThemeTintDark else ThemeTintLight)
     val aboutTint = if (dark) AboutTintDark else AboutTintLight
     val accountTint = if (dark) AccountTintDark else AccountTintLight
+    val developerTint = if (dark) DeveloperTintDark else DeveloperTintLight
     // iOS 27 style: big iOS title, colored icon squares and grey footers under the rows (see AppStyle)
     val ios = AppStyle.ios27
 
@@ -139,6 +147,7 @@ private fun SettingsMain(
     val themeRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val aboutRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val accountRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val developerRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(screenBackdrop).dotsTouch(dots)) {
@@ -148,6 +157,8 @@ private fun SettingsMain(
             Column(
                 Modifier
                     .fillMaxSize()
+                    // five rows (with their grey lines) may not fit a small screen: the page scrolls
+                    .verticalScroll(rememberScrollState())
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp)
@@ -183,8 +194,35 @@ private fun SettingsMain(
 
                 Spacer(Modifier.height(22.dp))
 
-                // ---- App theme (opens the glass page)
+                // ---- Account (opens the page with "Disable account" and "Delete account")
                 Emerge(delayMs = 110, modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        bd = glassBackdrop,
+                        dark = dark,
+                        icon = R.drawable.ic_tab_account,
+                        tint = accountTint,
+                        title = stringResource(R.string.account_title),
+                        subtitle = if (ios) null else stringResource(R.string.account_row_hint),
+                        titleColor = fg,
+                        subtitleColor = fg.copy(alpha = 0.6f),
+                        chevron = true,
+                        modifier = Modifier.onGloballyPositioned { accountRow[0] = it }
+                    ) {
+                        val c = accountRow[0]
+                        onAccount(if (c != null && c.isAttached) c.boundsInRoot() else null)
+                    }
+                }
+
+                if (ios) {
+                    Spacer(Modifier.height(8.dp))
+                    Emerge(delayMs = 135, modifier = Modifier.fillMaxWidth()) {
+                        IosFooter(stringResource(R.string.account_row_hint), dark)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
+                // ---- App theme (opens the glass page)
+                Emerge(delayMs = 155, modifier = Modifier.fillMaxWidth()) {
                     SettingsRow(
                         bd = glassBackdrop,
                         dark = dark,
@@ -205,14 +243,41 @@ private fun SettingsMain(
                 if (ios) {
                     Spacer(Modifier.height(8.dp))
                     // the grey line under the row comes out right behind its row (it used to stay still, without animation)
-                    Emerge(delayMs = 135, modifier = Modifier.fillMaxWidth()) {
+                    Emerge(delayMs = 180, modifier = Modifier.fillMaxWidth()) {
                         IosFooter(stringResource(R.string.theme_row_hint), dark)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
 
+                // ---- App developer (opens the page with his photo, name and accounts)
+                Emerge(delayMs = 200, modifier = Modifier.fillMaxWidth()) {
+                    SettingsRow(
+                        bd = glassBackdrop,
+                        dark = dark,
+                        icon = R.drawable.ic_developer,
+                        tint = developerTint,
+                        title = stringResource(R.string.dev_row_title),
+                        subtitle = if (ios) null else stringResource(R.string.dev_row_hint),
+                        titleColor = fg,
+                        subtitleColor = fg.copy(alpha = 0.6f),
+                        chevron = true,
+                        modifier = Modifier.onGloballyPositioned { developerRow[0] = it }
+                    ) {
+                        val c = developerRow[0]
+                        onDeveloper(if (c != null && c.isAttached) c.boundsInRoot() else null)
+                    }
+                }
+
+                if (ios) {
+                    Spacer(Modifier.height(8.dp))
+                    Emerge(delayMs = 225, modifier = Modifier.fillMaxWidth()) {
+                        IosFooter(stringResource(R.string.dev_row_hint), dark)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+
                 // ---- About the app (opens the About page: icon, name and a short description)
-                Emerge(delayMs = 155, modifier = Modifier.fillMaxWidth()) {
+                Emerge(delayMs = 245, modifier = Modifier.fillMaxWidth()) {
                     SettingsRow(
                         bd = glassBackdrop,
                         dark = dark,
@@ -232,41 +297,14 @@ private fun SettingsMain(
 
                 if (ios) {
                     Spacer(Modifier.height(8.dp))
-                    Emerge(delayMs = 180, modifier = Modifier.fillMaxWidth()) {
+                    Emerge(delayMs = 270, modifier = Modifier.fillMaxWidth()) {
                         IosFooter(stringResource(R.string.about_row_hint), dark)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
 
-                // ---- Account (opens the page with "Disable account" and "Delete account")
-                Emerge(delayMs = 200, modifier = Modifier.fillMaxWidth()) {
-                    SettingsRow(
-                        bd = glassBackdrop,
-                        dark = dark,
-                        icon = R.drawable.ic_tab_account,
-                        tint = accountTint,
-                        title = stringResource(R.string.account_title),
-                        subtitle = if (ios) null else stringResource(R.string.account_row_hint),
-                        titleColor = fg,
-                        subtitleColor = fg.copy(alpha = 0.6f),
-                        chevron = true,
-                        modifier = Modifier.onGloballyPositioned { accountRow[0] = it }
-                    ) {
-                        val c = accountRow[0]
-                        onAccount(if (c != null && c.isAttached) c.boundsInRoot() else null)
-                    }
-                }
-
-                if (ios) {
-                    Spacer(Modifier.height(8.dp))
-                    Emerge(delayMs = 225, modifier = Modifier.fillMaxWidth()) {
-                        IosFooter(stringResource(R.string.account_row_hint), dark)
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-
                 // ---- sign out (the notifications are now the small bell button of the top bar, see below)
-                Emerge(delayMs = 245, modifier = Modifier.fillMaxWidth()) {
+                Emerge(delayMs = 290, modifier = Modifier.fillMaxWidth()) {
                     SettingsRow(
                         bd = glassBackdrop,
                         dark = dark,
