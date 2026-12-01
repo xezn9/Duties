@@ -280,7 +280,7 @@ private fun AboutStage(
                     .graphicsLayer { alpha = 1f - vnSpan(p.value, 0f, 0.05f) }
                     .background(Brush.verticalGradient(listOf(ink.copy(alpha = 0.10f), ink.copy(alpha = 0f))))
             )
-            // the thin cross line with its "+"
+            // the thin cross line with its "swipe up" hint
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -291,9 +291,9 @@ private fun AboutStage(
             ) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(line))
                 BasicText(
-                    "+",
-                    modifier = Modifier.background(bg).padding(horizontal = 4.dp),
-                    style = TextStyle(color = mid, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                    "اسحب لأعلى",
+                    modifier = Modifier.background(bg).padding(horizontal = 12.dp),
+                    style = TextStyle(color = mid, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 )
             }
             // the rule across the middle (draws itself near the end, behind the cards)
