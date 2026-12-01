@@ -88,6 +88,15 @@ nav{display:flex;justify-content:space-between;align-items:center;padding:0 1rem
 .in{font-family:"Montserrat Variable","Cairo Arabic";font-weight:700;font-size:.95rem;color:var(--text);padding:.45rem 1.3rem;margin-top:.7rem;min-height:24px;line-height:1.2;border:1px solid var(--text);border-radius:999px}
 @media(min-width:1024px){.role,.in{font-size:1rem}}
 #end{height:30vh}
+/* nothing can be selected or copied, no long-press menu */
+*{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+/* language button: appears together with the page */
+#lang{position:fixed;top:var(--lang-top,56px);z-index:100;width:46px;height:46px;border-radius:50%;background:rgba(26,23,19,.8);border:1px solid rgba(255,255,255,.18);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;visibility:hidden;opacity:0;transition:transform .18s cubic-bezier(.3,1.6,.5,1);touch-action:manipulation;overflow:hidden}
+html[data-side=left] #lang{left:16px}
+html[data-side=right] #lang{right:16px}
+#lang:active{transform:scale(.88)}
+.in{cursor:pointer;-webkit-user-drag:none}
+#langtxt{font-family:"Montserrat Variable",sans-serif;font-weight:700;font-size:15px;letter-spacing:.02em;line-height:1;display:block}
 /* moving strips always run left->right, even with Arabic words inside */
 .ov,.strip{direction:ltr}
 /* wave overlay for the language switch */
@@ -99,7 +108,7 @@ html.ar .marquee{line-height:1.45}
 html.ar .subtitle,html.ar .cols li,html.ar .role{line-height:1.6}
 #main-description[dir=rtl]{margin-left:auto}
 </style>
-<script>window.INIT_LANG="__INIT_LANG__";</script>
+<script>window.INIT_LANG="__INIT_LANG__";document.documentElement.dataset.side="__LANG_SIDE__";document.documentElement.style.setProperty("--lang-top","__LANG_TOP__px");</script>
 <script type="importmap">
 {"imports":{
 "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -114,6 +123,7 @@ html.ar .subtitle,html.ar .cols li,html.ar .role{line-height:1.6}
 <div id="loader"><h3>NO IDEA</h3><span id="counter">0</span><span>%</span></div>
 <div id="cursor"></div>
 <canvas id="wavecv"></canvas>
+<button id="lang" type="button" aria-label="Language"><span id="langtxt">EN</span></button>
 <div id="smooth-wrapper"><div id="smooth-content"><main id="content">
 <section id="home"><div class="container">
 <h1 id="main-title" class="title" data-i18n="title">APP <span class="text-outline">BY</span> NO IDEA</h1>
@@ -167,7 +177,7 @@ const rows = [
 ];
 document.getElementById("names").innerHTML = rows.map(([d, dir, m], r) =>
   `<h3 class="strip-row strip${r === 0 ? " first" : ""}" data-duration="${d}"${dir ? ` data-direction="${dir}"` : ""}>` +
-  m.map(([n, role, url], i) => `<span class="member"><span class="who"><span class="name${i % 2 ? " text-outline" : ""}" data-i18n="${n.toLowerCase()}">${n}</span><span class="role">${role}</span><a class="in" href="${url}" data-cursor="60" data-i18n="open">open</a></span></span>`).join("") +
+  m.map(([n, role, url], i) => `<span class="member"><span class="who"><span class="name${i % 2 ? " text-outline" : ""}" data-i18n="${n.toLowerCase()}">${n}</span><span class="role">${role}</span><a class="in" data-url="${url}" data-cursor="60" data-i18n="open" role="link">open</a></span></span>`).join("") +
   `</h3>`).join("");
 
 // ---- title fit
@@ -580,6 +590,22 @@ async function runSwitch() {
   }
 }
 
+// the button shows the CURRENT language (EN / AR); a tap switches it with the wave
+const langTxt = document.getElementById("langtxt");
+langTxt.textContent = lang.toUpperCase();
+document.getElementById("lang").addEventListener("click", () => {
+  const to = wantedLang === "ar" ? "en" : "ar";
+  langTxt.textContent = to.toUpperCase();
+  gsap.fromTo(langTxt, { y: 14, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "back.out(2)" });
+  try { if (window.DutiesBridge) window.DutiesBridge.saveLang(to); } catch (e) {}
+  requestLang(to);
+});
+["contextmenu", "selectstart", "dragstart"].forEach(t => addEventListener(t, e => e.preventDefault()));
+document.addEventListener("click", e => {
+  const a = e.target.closest && e.target.closest("[data-url]");
+  if (a && window.DutiesBridge) { try { window.DutiesBridge.openUrl(a.dataset.url); } catch (err) {} }
+});
+
 // ---- smoother
 let smoother = null;
 if (!reduced) { smoother = ScrollSmoother.create({ smooth: 1.5, speed: 1, smoothTouch: 0.2, effects: true }); smoother.scrollTo(0, false); }
@@ -620,7 +646,7 @@ Ql.to(cloud.position, { x: 0, y: -1.1*k, z: 0, duration: 1, ease })
 
 // ---- intro
 const content = document.getElementById("content"), desc = document.getElementById("main-description");
-function showAll() { gsap.set([content, title, desc], { opacity: 1, visibility: "visible" }); }
+function showAll() { gsap.set([content, title, desc], { opacity: 1, visibility: "visible" }); gsap.set("#lang", { autoAlpha: 1 }); }
 function intro() {
   introStarted = true;
   if (reduced) { gsap.set("#loader", { display: "none" }); showAll(); uniforms.uIntro.value = 1; camera.position.z = 12; introFinished(); return; }
@@ -636,6 +662,7 @@ function intro() {
     .to(uniforms.uIntro, { value: 1, duration: 3, ease: "power4.out" }, 1.3)
     .fromTo(tsp.words, { y: 200, rotate: 15 }, { y: 0, rotate: 0, duration: 1, stagger: .1, ease: "power4.out", onStart: () => gsap.set(title, { opacity: 1 }) }, 1.75)
     .fromTo(dT, { y: 50, rotate: 15, opacity: 0 }, { y: 0, rotate: 0, opacity: 1, duration: .5, stagger: { amount: .5 }, ease: "power4.out", onStart: () => gsap.set(desc, { opacity: 1 }) }, 2)
+    .to("#lang", { autoAlpha: 1, duration: .6, ease: "power2.out" }, 2.2)
     .add(introFinished);
 }
 
