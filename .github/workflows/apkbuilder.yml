@@ -75,14 +75,37 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
-      - name: 'بناء APK'
+      - name: 'تجهيز وضع Release (تصغير الحجم)'
+        run: |
+          D="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$D"
+          cat > "$D/apkbuilder-release.gradle" <<'GRADLE_INIT'
+          allprojects { p ->
+              p.tasks.configureEach { t ->
+                  if (t.name.startsWith('lintVital')) { t.enabled = false }
+              }
+              p.afterEvaluate {
+                  def android = p.extensions.findByName('android')
+                  if (android != null && p.plugins.hasPlugin('com.android.application')) {
+                      def rel = android.buildTypes.findByName('release')
+                      if (rel != null) {
+                          rel.minifyEnabled = true
+                          rel.shrinkResources = true
+                          rel.proguardFiles(android.getDefaultProguardFile('proguard-android-optimize.txt'))
+                          rel.signingConfig = android.signingConfigs.getByName('debug')
+                      }
+                  }
+              }
+          }
+          GRADLE_INIT
+      - name: 'بناء APK (Release)'
         working-directory: 'project/'
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
+            ./gradlew assembleRelease --stacktrace
           else
-            gradle assembleDebug --stacktrace
+            gradle assembleRelease --stacktrace
           fi
       - name: 'رفع ملف APK'
         uses: actions/upload-artifact@v4
