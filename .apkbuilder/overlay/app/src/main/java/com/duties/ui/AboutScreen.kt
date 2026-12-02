@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -42,7 +44,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -208,7 +212,7 @@ fun AboutScreen(
             AboutStage(
                 p = p, wPx = wPx, hPx = hPx, path = path, features = features,
                 head1 = head1, head2 = head2, tagline = tagline,
-                bg = bg, ink = ink, mid = mid, line = line, dark = dark
+                bg = bg, ink = ink, mid = mid, line = line, accent = accent, dark = dark
             )
         }
 
@@ -231,7 +235,7 @@ fun AboutScreen(
                     Image(
                         painter = painterResource(R.drawable.about_app_icon),
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)),
+                        modifier = Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)),
                         contentScale = ContentScale.Crop
                     )
                     Spacer(Modifier.width(9.dp))
@@ -248,9 +252,8 @@ fun AboutScreen(
                     // the only button left (the page needs a way out): a thin outlined pill, like the site's
                     Box(
                         Modifier
-                            .height(32.dp)
-                            .width(46.dp)
-                            .border(1.dp, ink.copy(alpha = 0.55f), CircleShape)
+                            .size(38.dp)
+                            .border(1.dp, ink.copy(alpha = 0.55f))
                             .pointerInput(onClose) { detectTapGestures { onClose() } },
                         contentAlignment = Alignment.Center
                     ) { GlyphIcon(R.drawable.ic_close, ink, 16.dp) }
@@ -278,12 +281,13 @@ private fun AboutStage(
     ink: Color,
     mid: Color,
     line: Color,
+    accent: Color,
     dark: Boolean
 ) {
     val dens = LocalDensity.current
     val baseWdp = 190.dp
     val baseHdp = baseWdp * (CARD_H / CARD_W)
-    val fs = 56.sp
+    val fs = 70.sp
     val fsPx = with(dens) { fs.toPx() }
     val n = features.size
     val cols = 2
@@ -292,13 +296,16 @@ private fun AboutStage(
     // the stage is always left-to-right (like the site); the Arabic words still read right-to-left by themselves
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxSize()) {
-            // soft light from the top (fades out at the start)
+            // the page's grid: four columns of hairlines (Swiss), flat, no gradients
             Box(
                 Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.42f)
-                    .graphicsLayer { alpha = 1f - vnSpan(p.value, 0f, 0.05f) }
-                    .background(Brush.verticalGradient(listOf(ink.copy(alpha = 0.10f), ink.copy(alpha = 0f))))
+                    .fillMaxSize()
+                    .drawBehind {
+                        for (k in 1..3) {
+                            val x = size.width * k / 4f
+                            drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
+                        }
+                    }
             )
             // the thin cross line with its "swipe up" hint
             Box(
@@ -342,7 +349,7 @@ private fun AboutStage(
                         translationX = run * wPx / 100f - 0.075f * wPx
                         translationY = rise * 0.34f * hPx
                     },
-                style = TextStyle(color = ink, fontSize = fs, lineHeight = fs, textAlign = TextAlign.Center),
+                style = TextStyle(color = ink, fontSize = fs, lineHeight = fs, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp, textAlign = TextAlign.Center),
                 softWrap = false,
                 maxLines = 1
             )
@@ -358,7 +365,7 @@ private fun AboutStage(
                         translationX = -run * wPx / 100f + 0.075f * wPx
                         translationY = rise * 0.34f * hPx
                     },
-                style = TextStyle(color = ink, fontSize = fs, lineHeight = fs, textAlign = TextAlign.Center),
+                style = TextStyle(color = accent, fontSize = fs, lineHeight = fs, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp, textAlign = TextAlign.Center),
                 softWrap = false,
                 maxLines = 1
             )
@@ -382,6 +389,36 @@ private fun AboutStage(
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center
                     )
+                )
+            }
+
+            // the folio: a progress hairline and a counter of the cards that have landed
+            val landed by remember(n) {
+                derivedStateOf { (vnSpan(p.value, RIB_A, RIB_B + 0.08f) * n).toInt().coerceIn(0, n) }
+            }
+            Column(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 18.dp)
+            ) {
+                Box(Modifier.fillMaxWidth().height(2.dp)) {
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = p.value
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .background(accent)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                BasicText(
+                    "%02d / %02d".format(landed, n),
+                    style = TextStyle(color = ink, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 )
             }
 
@@ -413,7 +450,7 @@ private fun AboutStage(
                 ) {
                     Box(Modifier.padding(padDp)) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            RibbonCard(i + 1, title, look, dark, ink, mid, baseWdp, baseHdp)
+                            RibbonCard(i + 1, title, look, dark, ink, mid, accent, i % 5 == 0, baseWdp, baseHdp)
                         }
                     }
                 }
@@ -458,7 +495,10 @@ private fun AboutStage(
     }
 }
 
-/** One card of the ribbon (drawn at a fixed size; the pose scales it). */
+/**
+ * One card of the ribbon (drawn at a fixed size; the mesh bends it). A flat Swiss poster: a huge folio number, the
+ * feature's icon, a hairline and the title. Every fifth card is filled with the accent.
+ */
 @Composable
 private fun RibbonCard(
     number: Int,
@@ -467,34 +507,49 @@ private fun RibbonCard(
     dark: Boolean,
     ink: Color,
     mid: Color,
+    accent: Color,
+    hot: Boolean,
     w: Dp,
     h: Dp
 ) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(2.dp)
+    val ground = if (hot) accent else if (dark) Color(0xFF151517) else Color(0xFFFFFFFF)
+    val fg = if (hot) Color(0xFF0A0A0B) else ink
+    val sub = if (hot) Color(0xFF0A0A0B).copy(alpha = 0.55f) else ink.copy(alpha = 0.16f)
     Box(
         Modifier
             .size(w, h)
             .clip(shape)
-            .background(if (dark) Color(0xFF131315) else Color(0xFFE6E6E8))
-            .border(1.dp, ink.copy(alpha = 0.10f), shape)
+            .background(ground)
+            .border(1.dp, if (hot) accent else ink.copy(alpha = 0.14f), shape)
     ) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(Brush.linearGradient(listOf(look.from.copy(alpha = 0.30f), look.to.copy(alpha = 0.03f))))
-        )
-        GlyphIcon(look.icon, look.to, 34.dp, Modifier.align(Alignment.TopStart).padding(12.dp))
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BasicText(
                 "%02d".format(number),
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                style = TextStyle(color = mid, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 6.dp),
+                style = TextStyle(
+                    color = fg,
+                    fontSize = 64.sp,
+                    lineHeight = 64.sp,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = (-2).sp
+                )
             )
         }
+        GlyphIcon(look.icon, fg, 22.dp, Modifier.align(Alignment.TopEnd).padding(14.dp))
+        Box(
+            Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 12.dp, end = 12.dp, bottom = 40.dp)
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(sub)
+        )
         BasicText(
             title,
-            modifier = Modifier.align(Alignment.BottomStart).padding(12.dp),
-            style = TextStyle(color = ink, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+            style = TextStyle(color = fg, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
+            maxLines = 1
         )
     }
 }
