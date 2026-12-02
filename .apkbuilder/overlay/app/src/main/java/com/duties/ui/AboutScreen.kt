@@ -57,12 +57,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.layer.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.nativeCanvas
@@ -345,6 +349,8 @@ private fun AboutStage(
     val cols = 2
     val rows = (n + cols - 1) / cols
     val headBrush = remember { Brush.horizontalGradient(listOf(AU_CYAN, AU_PURPLE, AU_MAGENTA)) }
+    val cam = remember { Cam() }
+    val scene = remember { Scene3D() }
 
     // the stage is always left-to-right (like the site); the Arabic words still read right-to-left by themselves
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -544,6 +550,12 @@ private fun AboutStage(
                 }
             }
 
+            // the 3D solids that float far behind the ribbon (they share the camera with the cards, so they parallax)
+            Canvas(Modifier.fillMaxSize()) {
+                cam.update(p.value, clock.value, size.width, size.height)
+                scene.draw(this, cam, p.value, clock.value, false)
+            }
+
             // ... then every card is bent along the ribbon as a mesh, sweeps through space and lands in the grid
             val paint = remember {
                 android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
@@ -553,12 +565,13 @@ private fun AboutStage(
             Canvas(Modifier.fillMaxSize()) {
                 val pp = p.value
                 val t = clock.value
+                cam.update(pp, t, size.width, size.height)
                 var cnt = 0
                 for (i in 0 until n) {
                     val m = meshes[i]
                     m.visible = false
                     if (faces[i] == null) continue
-                    meshCard(i, n, pp, wPx, hPx, cols, rows, padX, padY, path, t, m)
+                    meshCard(i, n, pp, wPx, hPx, cols, rows, padX, padY, path, t, cam, m)
                     if (m.visible) order[cnt++] = i
                 }
                 // far cards first, near cards on top
@@ -579,6 +592,12 @@ private fun AboutStage(
                         nc.drawBitmapMesh(bmp, NX, NY, meshes[i].out, 0, null, 0, paint)
                     }
                 }
+            }
+
+            // a few small solids pass in front of the cards (closer to the camera than the ribbon)
+            Canvas(Modifier.fillMaxSize()) {
+                cam.update(p.value, clock.value, size.width, size.height)
+                scene.draw(this, cam, p.value, clock.value, true)
             }
         }
     }
@@ -1056,13 +1075,12 @@ private class RibbonPath {
  */
 private fun meshCard(
     i: Int, n: Int, pp: Float, wPx: Float, hPx: Float, cols: Int, rows: Int,
-    padX: Float, padY: Float, path: RibbonPath, t: Float, m: CardMesh
+    padX: Float, padY: Float, path: RibbonPath, t: Float, cam: Cam, m: CardMesh
 ) {
     val total = path.length + n * STEP
     val head = vnMix(0f, total, vnSpan(pp, RIB_A, RIB_B))
     val s = head - i * STEP
     val end = path.length - CARD_W
-    val k = wPx / (2f * HALF_W) // pixels per unit at depth 1
     val r = m.raw
     if (s < end) {
         m.visible = s > CARD_W
@@ -1082,11 +1100,11 @@ private fun meshCard(
                 val px = path.ox + ux * lv * CARD_H
                 val py = path.oy + uy * lv * CARD_H + sin((s + lu * CARD_W) * 2.2f + t * 6f) * 0.07f // the ribbon ripples like cloth
                 val pz = path.oz + uz * lv * CARD_H
-                val d = max(0.5f, -pz)
+                cam.project(px, py, pz)
                 val idx = (iy * (NX + 1) + ix) * 2
-                r[idx] = wPx / 2f + px * k / d
-                r[idx + 1] = hPx / 2f - py * k / d
-                if (ix == NX / 2 && iy == 0) m.depth = -path.oz
+                r[idx] = cam.sx
+                r[idx + 1] = cam.sy
+                if (ix == NX / 2 && iy == 0) m.depth = cam.d
             }
         }
     } else {
@@ -1120,10 +1138,11 @@ private fun meshCard(
                 val wx = gx + ox + x * cs - y * sn
                 val wy = gy + oy + x * sn + y * cs + sin(t * 6f + i * 0.9f) * 0.06f * q // landed cards float gently
                 val d = GZ + (1f - q) * 0.6f * sin(ix / NX.toFloat() * Math.PI.toFloat())
+                cam.project(wx, wy, -d)
                 val idx = (iy * (NX + 1) + ix) * 2
-                r[idx] = wPx / 2f + wx * k / d
-                r[idx + 1] = hPx / 2f - wy * k / d
-                if (ix == NX / 2 && iy == 0) m.depth = d
+                r[idx] = cam.sx
+                r[idx + 1] = cam.sy
+                if (ix == NX / 2 && iy == 0) m.depth = cam.d
             }
         }
     }
@@ -1145,6 +1164,294 @@ private fun meshCard(
             o[dst] = r[src]
             o[dst + 1] = r[src + 1]
         }
+    }
+}
+
+// =====================================================================================================
+//  THE CAMERA AND THE 3D SOLIDS
+// =====================================================================================================
+
+private const val PIVOT = 10f // the camera orbits a point 10 units in front of it
+
+/**
+ * The scene's camera. Every point (the cards' vertices, the solids) goes through [project]: the world turns around the
+ * pivot (yaw, pitch, roll), moves toward / away from the lens (dolly), is zoomed, then is put in perspective.
+ * [update] drives it: it swings in at the start, sways and pushes in while the ribbon runs, settles when the grid lands,
+ * and breathes a little all the time.
+ */
+private class Cam {
+    var sx = 0f
+    var sy = 0f
+    var d = 1f
+    private var wPx = 1f
+    private var hPx = 1f
+    private var k = 1f
+    private var zoom = 1f
+    private var dolly = 0f
+    private var cY = 1f
+    private var sY = 0f
+    private var cP = 1f
+    private var sP = 0f
+    private var cR = 1f
+    private var sR = 0f
+
+    fun update(pp: Float, t: Float, w: Float, h: Float) {
+        wPx = w
+        hPx = h
+        k = w / (2f * HALF_W)
+        val rib = vnSpan(pp, RIB_A, RIB_B)
+        val settle = 1f - vnEase(vnSpan(pp, 0.60f, 0.86f))
+        val intro = 1f - vnEase(vnSpan(pp, 0f, 0.14f))
+        val half = (Math.PI).toFloat()
+        val yaw = -0.38f * intro + 0.22f * sin(rib * TWO_PI) * settle + 0.03f * sin(t * 2f)
+        val pitch = 0.12f * intro + 0.10f * sin(rib * TWO_PI * 1.5f + 0.5f) * settle + 0.02f * sin(t * 3f + 1f)
+        val roll = 0.05f * sin(rib * TWO_PI + 1f) * settle + 0.012f * sin(t * 2f + 2f)
+        dolly = -2.6f * intro + 1.0f * sin(rib * half) * settle
+        zoom = 1f + 0.05f * sin(rib * half) * settle
+        cY = cos(yaw); sY = sin(yaw)
+        cP = cos(pitch); sP = sin(pitch)
+        cR = cos(roll); sR = sin(roll)
+    }
+
+    /** Puts the world point (x, y, z) on the screen: fills [sx], [sy] (pixels) and [d] (its depth). */
+    fun project(x: Float, y: Float, z: Float) {
+        val pz = z + PIVOT
+        val x1 = x * cY + pz * sY
+        val z1 = -x * sY + pz * cY
+        val y2 = y * cP - z1 * sP
+        val z2 = y * sP + z1 * cP
+        val x3 = x1 * cR - y2 * sR
+        val y3 = x1 * sR + y2 * cR
+        val zc = z2 - PIVOT + dolly
+        d = max(0.4f, -zc)
+        sx = wPx / 2f + x3 * k * zoom / d
+        sy = hPx / 2f - y3 * k * zoom / d
+    }
+}
+
+/** A solid: unit-size vertices, triangular faces and the edges taken from them. */
+private class Solid(val v: Array<FloatArray>, val f: Array<IntArray>) {
+    val e: Array<IntArray> = run {
+        val seen = HashSet<Int>()
+        val out = ArrayList<IntArray>()
+        for (face in f) {
+            for (i in face.indices) {
+                val a = face[i]
+                val b = face[(i + 1) % face.size]
+                val key = min(a, b) * 100 + max(a, b)
+                if (seen.add(key)) out.add(intArrayOf(a, b))
+            }
+        }
+        out.toTypedArray()
+    }
+}
+
+private fun unitSolid(raw: Array<FloatArray>, faces: Array<IntArray>): Solid {
+    val v = Array(raw.size) { i ->
+        val r = raw[i]
+        val l = sqrt(r[0] * r[0] + r[1] * r[1] + r[2] * r[2])
+        floatArrayOf(r[0] / l, r[1] / l, r[2] / l)
+    }
+    return Solid(v, faces)
+}
+
+/** The floating solids (an icosahedron, an octahedron, a torus): drawn in software with the shared camera. */
+private class Scene3D {
+    private class Item(
+        val kind: Int, // 0 icosahedron, 1 octahedron, 2 torus
+        val fx: Float, // position as a fraction of the half-width / half-height visible at its depth
+        val fy: Float,
+        val z: Float,
+        val scale: Float,
+        val spin: Float,
+        val phase: Float,
+        val c1: Color,
+        val c2: Color,
+        val front: Boolean
+    )
+
+    private val ico: Solid
+    private val octa: Solid
+    private val items: List<Item>
+    private val path = Path()
+    private val wX = FloatArray(256)
+    private val wY = FloatArray(256)
+    private val wZ = FloatArray(256)
+    private val scrX = FloatArray(256)
+    private val scrY = FloatArray(256)
+    private val scrD = FloatArray(256)
+    private val order = IntArray(24)
+    private val fd = FloatArray(24)
+
+    init {
+        val p = 1.618034f
+        ico = unitSolid(
+            arrayOf(
+                floatArrayOf(-1f, p, 0f), floatArrayOf(1f, p, 0f), floatArrayOf(-1f, -p, 0f), floatArrayOf(1f, -p, 0f),
+                floatArrayOf(0f, -1f, p), floatArrayOf(0f, 1f, p), floatArrayOf(0f, -1f, -p), floatArrayOf(0f, 1f, -p),
+                floatArrayOf(p, 0f, -1f), floatArrayOf(p, 0f, 1f), floatArrayOf(-p, 0f, -1f), floatArrayOf(-p, 0f, 1f)
+            ),
+            arrayOf(
+                intArrayOf(0, 11, 5), intArrayOf(0, 5, 1), intArrayOf(0, 1, 7), intArrayOf(0, 7, 10), intArrayOf(0, 10, 11),
+                intArrayOf(1, 5, 9), intArrayOf(5, 11, 4), intArrayOf(11, 10, 2), intArrayOf(10, 7, 6), intArrayOf(7, 1, 8),
+                intArrayOf(3, 9, 4), intArrayOf(3, 4, 2), intArrayOf(3, 2, 6), intArrayOf(3, 6, 8), intArrayOf(3, 8, 9),
+                intArrayOf(4, 9, 5), intArrayOf(2, 4, 11), intArrayOf(6, 2, 10), intArrayOf(8, 6, 7), intArrayOf(9, 8, 1)
+            )
+        )
+        octa = unitSolid(
+            arrayOf(
+                floatArrayOf(1f, 0f, 0f), floatArrayOf(-1f, 0f, 0f), floatArrayOf(0f, 1f, 0f),
+                floatArrayOf(0f, -1f, 0f), floatArrayOf(0f, 0f, 1f), floatArrayOf(0f, 0f, -1f)
+            ),
+            arrayOf(
+                intArrayOf(0, 2, 4), intArrayOf(2, 1, 4), intArrayOf(1, 3, 4), intArrayOf(3, 0, 4),
+                intArrayOf(2, 0, 5), intArrayOf(1, 2, 5), intArrayOf(3, 1, 5), intArrayOf(0, 3, 5)
+            )
+        )
+        items = listOf(
+            Item(0, -0.55f, 0.62f, -16f, 3.0f, 1f, 0.0f, AU_CYAN, AU_PURPLE, false),
+            Item(2, 0.62f, -0.55f, -18f, 3.2f, 2f, 1.2f, AU_MAGENTA, AU_PURPLE, false),
+            Item(1, 0.60f, 0.78f, -13f, 1.5f, 3f, 2.1f, AU_CYAN, AU_BLUE, false),
+            Item(0, -0.62f, -0.78f, -12f, 1.3f, 2f, 3.3f, AU_MAGENTA, AU_CYAN, false),
+            Item(1, 0.58f, -0.30f, -4.8f, 0.45f, 3f, 0.7f, AU_CYAN, AU_MAGENTA, true),
+            Item(0, -0.62f, 0.35f, -4.6f, 0.38f, 2f, 1.9f, AU_PURPLE, AU_CYAN, true)
+        )
+    }
+
+    fun draw(ds: DrawScope, cam: Cam, pp: Float, t: Float, front: Boolean) {
+        with(ds) {
+            val fade = (1f - 0.5f * vnSpan(pp, 0.70f, 0.90f)) * (if (front) 0.8f else 1f)
+            val aspect = size.height / size.width
+            for (s in items) {
+                if (s.front != front) continue
+                val hw = HALF_W * -s.z
+                val hh = hw * aspect
+                val par = 12f / -s.z
+                val px = s.fx * hw
+                val py = s.fy * hh + sin(t * 3f + s.phase) * 0.15f * s.scale - pp * hh * 0.18f * par
+                val rx = t * s.spin + s.phase + pp * 2.5f
+                val ry = t * (s.spin + 1f) + pp * 4f
+                val rz = t * s.spin * 0.5f + s.phase
+                when (s.kind) {
+                    0 -> drawSolid(ico, s, px, py, cam, rx, ry, rz, fade)
+                    1 -> drawSolid(octa, s, px, py, cam, rx, ry, rz, fade)
+                    else -> drawTorus(s, px, py, cam, rx, ry, rz, fade)
+                }
+            }
+        }
+    }
+
+    private fun DrawScope.drawSolid(
+        sol: Solid, s: Item, px: Float, py: Float, cam: Cam, rx: Float, ry: Float, rz: Float, a: Float
+    ) {
+        val cx = cos(rx); val sxn = sin(rx)
+        val cy = cos(ry); val syn = sin(ry)
+        val cz = cos(rz); val szn = sin(rz)
+        val n = sol.v.size
+        for (i in 0 until n) {
+            val v = sol.v[i]
+            val y1 = v[1] * cx - v[2] * sxn
+            val z1 = v[1] * sxn + v[2] * cx
+            val x2 = v[0] * cy + z1 * syn
+            val z2 = -v[0] * syn + z1 * cy
+            val x3 = x2 * cz - y1 * szn
+            val y3 = x2 * szn + y1 * cz
+            wX[i] = x3; wY[i] = y3; wZ[i] = z2
+            cam.project(px + x3 * s.scale, py + y3 * s.scale, s.z + z2 * s.scale)
+            scrX[i] = cam.sx; scrY[i] = cam.sy; scrD[i] = cam.d
+        }
+        // faces: far first, shaded by how much they face the light
+        val nf = sol.f.size
+        for (fi in 0 until nf) {
+            val f = sol.f[fi]
+            fd[fi] = (scrD[f[0]] + scrD[f[1]] + scrD[f[2]]) / 3f
+            order[fi] = fi
+        }
+        for (i in 1 until nf) {
+            val v = order[i]
+            var j = i - 1
+            while (j >= 0 && fd[order[j]] < fd[v]) {
+                order[j + 1] = order[j]
+                j--
+            }
+            order[j + 1] = v
+        }
+        for (oi in 0 until nf) {
+            val fi = order[oi]
+            val f = sol.f[fi]
+            val ax = wX[f[1]] - wX[f[0]]; val ay = wY[f[1]] - wY[f[0]]; val az = wZ[f[1]] - wZ[f[0]]
+            val bx = wX[f[2]] - wX[f[0]]; val by = wY[f[2]] - wY[f[0]]; val bz = wZ[f[2]] - wZ[f[0]]
+            val nx = ay * bz - az * by
+            val ny = az * bx - ax * bz
+            val nz = ax * by - ay * bx
+            val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-5f)
+            val shade = abs((nx * 0.4f + ny * 0.7f + nz * 0.6f) / nl)
+            path.reset()
+            path.moveTo(scrX[f[0]], scrY[f[0]])
+            path.lineTo(scrX[f[1]], scrY[f[1]])
+            path.lineTo(scrX[f[2]], scrY[f[2]])
+            path.close()
+            drawPath(path, lerp(s.c1, s.c2, fi / (nf - 1f)).copy(alpha = (0.08f + 0.26f * shade) * a))
+        }
+        // edges: a soft wide stroke (glow), then a crisp thin one
+        val edge = lerp(s.c1, s.c2, 0.5f)
+        for (pass in 0..1) {
+            val w = if (pass == 0) 5.dp.toPx() else 1.2.dp.toPx()
+            val al = (if (pass == 0) 0.12f else 0.85f) * a
+            for (e in sol.e) {
+                drawLine(
+                    edge.copy(alpha = al),
+                    Offset(scrX[e[0]], scrY[e[0]]),
+                    Offset(scrX[e[1]], scrY[e[1]]),
+                    strokeWidth = w,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+
+    private fun DrawScope.drawTorus(
+        s: Item, px: Float, py: Float, cam: Cam, rx: Float, ry: Float, rz: Float, a: Float
+    ) {
+        val cx = cos(rx); val sxn = sin(rx)
+        val cy = cos(ry); val syn = sin(ry)
+        val cz = cos(rz); val szn = sin(rz)
+        val nu = 24
+        val nv = 8
+        for (u in 0 until nu) {
+            val th = u * TWO_PI / nu
+            for (v in 0 until nv) {
+                val ph = v * TWO_PI / nv
+                val ring = 1f + 0.34f * cos(ph)
+                val x = ring * cos(th)
+                val y = ring * sin(th)
+                val z = 0.34f * sin(ph)
+                val y1 = y * cx - z * sxn
+                val z1 = y * sxn + z * cx
+                val x2 = x * cy + z1 * syn
+                val z2 = -x * syn + z1 * cy
+                val x3 = x2 * cz - y1 * szn
+                val y3 = x2 * szn + y1 * cz
+                cam.project(px + x3 * s.scale, py + y3 * s.scale, s.z + z2 * s.scale)
+                scrX[u * nv + v] = cam.sx
+                scrY[u * nv + v] = cam.sy
+            }
+        }
+        path.reset()
+        for (u in 0 until nu) { // the little rings around the tube
+            for (v in 0..nv) {
+                val i = u * nv + (v % nv)
+                if (v == 0) path.moveTo(scrX[i], scrY[i]) else path.lineTo(scrX[i], scrY[i])
+            }
+        }
+        for (v in 0 until nv) { // the long rings around the hole
+            for (u in 0..nu) {
+                val i = (u % nu) * nv + v
+                if (u == 0) path.moveTo(scrX[i], scrY[i]) else path.lineTo(scrX[i], scrY[i])
+            }
+        }
+        drawPath(path, s.c1.copy(alpha = 0.12f * a), style = Stroke(width = 5.dp.toPx()))
+        drawPath(path, lerp(s.c1, s.c2, 0.5f).copy(alpha = 0.8f * a), style = Stroke(width = 1.dp.toPx()))
     }
 }
 
