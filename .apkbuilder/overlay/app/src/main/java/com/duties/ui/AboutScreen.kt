@@ -5,13 +5,16 @@ import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -52,6 +55,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -116,8 +121,9 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val version = remember { appVersionName(context) }
-    val bg = if (dark) Color(0xFF0A0A0B) else Color(0xFFF4F1EA)
-    val ink = if (dark) Color(0xFFF4F1EA) else Color(0xFF0A0A0B)
+    val bg = if (dark) Color(0xFF0A0A0B) else Color(0xFFF7F7F8)
+    val ink = if (dark) Color(0xFFF7F7F8) else Color(0xFF0A0A0B)
+    val accent = Color(0xFFFF4F00) // International Orange: the page's only accent
     val mid = Color(0xFF8D8B86)
     val line = ink.copy(alpha = 0.14f)
 
@@ -181,9 +187,10 @@ fun AboutScreen(
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Spacer(Modifier.height(trackDp))
             AboutContent(
-                ink = ink, mid = mid, line = line,
+                ink = ink, mid = mid, line = line, accent = accent,
+                scroll = scroll, wPx = wPx, hPx = hPx,
+                appName = appName, version = version,
                 subtitle = subtitle, descTitle = descTitle, desc = desc,
-                versionText = versionText,
                 featuresTitle = featuresTitle, featuresSub = featuresSub,
                 features = features
             )
@@ -468,7 +475,7 @@ private fun RibbonCard(
         Modifier
             .size(w, h)
             .clip(shape)
-            .background(if (dark) Color(0xFF131315) else Color(0xFFE9E5DC))
+            .background(if (dark) Color(0xFF131315) else Color(0xFFE6E6E8))
             .border(1.dp, ink.copy(alpha = 0.10f), shape)
     ) {
         Box(
@@ -501,87 +508,198 @@ private fun AboutContent(
     ink: Color,
     mid: Color,
     line: Color,
+    accent: Color,
+    scroll: ScrollState,
+    wPx: Float,
+    hPx: Float,
+    appName: String,
+    version: String,
     subtitle: String,
     descTitle: String,
     desc: String,
-    versionText: String,
     featuresTitle: String,
     featuresSub: String,
     features: List<Pair<String, String>>
 ) {
+    val n = features.size
+    val tops = remember(n) { FloatArray(n) }
+    val heights = remember(n) { FloatArray(n) }
+    val bigFs = with(LocalDensity.current) { (wPx * 0.19f).toSp() }
+    val pad = 24.dp
+
+    // how "lit" a row is: 1 when it crosses the reading line (a bit below the middle of the screen), 0 far from it
+    fun focusOf(i: Int): Float {
+        val c = tops[i] + heights[i] / 2f - scroll.value
+        return vnEase(1f - vnClamp(abs(c - hPx * 0.55f) / (hPx * 0.30f)))
+    }
+
     Column(
         Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(start = 24.dp, end = 24.dp, top = 96.dp, bottom = 48.dp)
+            .padding(top = 96.dp, bottom = 40.dp)
     ) {
-        BasicText(
-            "/  $subtitle",
-            style = TextStyle(color = mid, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-        )
+        Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).background(accent))
+            Spacer(Modifier.width(10.dp))
+            BasicText(subtitle, style = TextStyle(color = mid, fontSize = 12.sp, fontFamily = FontFamily.Monospace))
+        }
         Spacer(Modifier.height(18.dp))
         BasicText(
             descTitle,
+            modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 50.sp)
         )
         Spacer(Modifier.height(20.dp))
         BasicText(
             desc,
+            modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(color = ink.copy(alpha = 0.82f), fontSize = 16.sp, lineHeight = 28.sp, textAlign = TextAlign.Start)
         )
 
-        if (versionText.isNotEmpty()) {
-            Spacer(Modifier.height(26.dp))
-            Row(
-                Modifier
-                    .border(1.dp, ink.copy(alpha = 0.55f), CircleShape)
-                    .padding(horizontal = 15.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(ink))
-                Spacer(Modifier.width(9.dp))
-                BasicText(
-                    versionText,
-                    style = TextStyle(color = ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                )
+        // two real numbers, set as a ruled strip
+        Spacer(Modifier.height(44.dp))
+        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            AboutStat("$n", "ميزة", ink, mid, accent)
+            if (version.isNotEmpty()) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(line))
+                AboutStat(version, "الإصدار", ink, mid, accent)
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
 
-        Spacer(Modifier.height(72.dp))
+        Spacer(Modifier.height(80.dp))
         BasicText(
             featuresTitle,
+            modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 50.sp)
         )
         Spacer(Modifier.height(6.dp))
         BasicText(
             featuresSub,
+            modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(color = mid, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
         )
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(32.dp))
 
         features.forEachIndexed { i, (title, body) ->
-            AboutFeatureRow(i, title, body, ink, mid, line)
+            AboutFeatureRow(
+                index = i, title = title, body = body,
+                ink = ink, mid = mid, line = line, accent = accent,
+                focus = { focusOf(i) },
+                onPlaced = { top, h ->
+                    tops[i] = top + scroll.value
+                    heights[i] = h
+                }
+            )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+
+        // the name of the app, set as wide as the page
+        Spacer(Modifier.height(64.dp))
+        BasicText(
+            appName.uppercase(),
+            modifier = Modifier.padding(horizontal = pad),
+            style = TextStyle(
+                color = ink,
+                fontSize = bigFs,
+                lineHeight = bigFs,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-3).sp
+            ),
+            softWrap = false,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(16.dp))
+        Box(Modifier.padding(horizontal = pad).width(48.dp).height(3.dp).background(accent))
     }
 }
 
+/** One number of the strip: a thin accent bar, the value (always left-to-right), and its label. */
 @Composable
-private fun AboutFeatureRow(index: Int, title: String, body: String, ink: Color, mid: Color, line: Color) {
+private fun RowScope.AboutStat(value: String, label: String, ink: Color, mid: Color, accent: Color) {
+    Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 24.dp)) {
+        Box(Modifier.width(24.dp).height(2.dp).background(accent))
+        Spacer(Modifier.height(16.dp))
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            BasicText(
+                value,
+                style = TextStyle(
+                    color = ink,
+                    fontSize = 52.sp,
+                    lineHeight = 54.sp,
+                    fontWeight = FontWeight.Light,
+                    letterSpacing = (-1).sp
+                ),
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        BasicText(label, style = TextStyle(color = mid, fontSize = 13.sp))
+    }
+}
+
+/**
+ * One feature, ruled like a Swiss index: a huge folio number, the title, the text.
+ * While the row crosses the reading line its number turns orange, its rule draws itself and its text brightens.
+ */
+@Composable
+private fun AboutFeatureRow(
+    index: Int,
+    title: String,
+    body: String,
+    ink: Color,
+    mid: Color,
+    line: Color,
+    accent: Color,
+    focus: () -> Float,
+    onPlaced: (top: Float, height: Float) -> Unit
+) {
     val look = FEATURE_LOOKS[index % FEATURE_LOOKS.size]
-    Column(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
-        Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), verticalAlignment = Alignment.Top) {
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Box(Modifier.width(40.dp)) {
+    val num = "%02d".format(index + 1)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { onPlaced(it.positionInRoot().y, it.size.height.toFloat()) }
+    ) {
+        Box(Modifier.fillMaxWidth().height(2.dp)) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = focus()
+                        transformOrigin = TransformOrigin(1f, 0.5f)
+                    }
+                    .background(accent)
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(Modifier.width(96.dp)) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    val st = TextStyle(
+                        fontSize = 56.sp,
+                        lineHeight = 56.sp,
+                        fontWeight = FontWeight.Light,
+                        letterSpacing = (-2).sp
+                    )
                     BasicText(
-                        "%02d".format(index + 1),
-                        modifier = Modifier.padding(top = 5.dp),
-                        style = TextStyle(color = mid, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                        num,
+                        modifier = Modifier.graphicsLayer { alpha = (1f - focus()) * 0.22f },
+                        style = st.copy(color = ink)
+                    )
+                    BasicText(
+                        num,
+                        modifier = Modifier.graphicsLayer { alpha = focus() },
+                        style = st.copy(color = accent)
                     )
                 }
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f + 0.4f * focus() }) {
                 BasicText(
                     title,
                     style = TextStyle(color = ink, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
@@ -590,7 +708,7 @@ private fun AboutFeatureRow(index: Int, title: String, body: String, ink: Color,
                 BasicText(
                     body,
                     style = TextStyle(
-                        color = ink.copy(alpha = 0.62f),
+                        color = ink.copy(alpha = 0.7f),
                         fontSize = 15.sp,
                         lineHeight = 25.sp,
                         textAlign = TextAlign.Start
@@ -598,7 +716,10 @@ private fun AboutFeatureRow(index: Int, title: String, body: String, ink: Color,
                 )
             }
             Spacer(Modifier.width(14.dp))
-            FeatureBadge(look, 40.dp, 19.dp, ink)
+            GlyphIcon(
+                look.icon, accent, 22.dp,
+                Modifier.padding(top = 4.dp).graphicsLayer { alpha = 0.3f + 0.7f * focus() }
+            )
         }
     }
 }
