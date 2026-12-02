@@ -3,12 +3,18 @@ package com.duties.ui
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,6 +27,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,7 +57,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.*
@@ -118,6 +128,15 @@ private fun vnEase(t: Float) = t * t * (3f - 2f * t)
 private fun vnOut(t: Float) = 1f - (1f - t) * (1f - t) * (1f - t)
 private fun vnSpan(p: Float, a: Float, b: Float) = vnClamp((p - a) / (b - a))
 
+// Aurora palette (the page is always dark: the aurora needs a deep ground)
+private val AU_BASE = Color(0xFF05000F)
+private val AU_VIOLET = Color(0xFF5D34D0)
+private val AU_PURPLE = Color(0xFFA855F7)
+private val AU_MAGENTA = Color(0xFFFF006E)
+private val AU_CYAN = Color(0xFF00F0FF)
+private val AU_BLUE = Color(0xFF3B82F6)
+private const val TWO_PI = 6.2831855f
+
 @Composable
 fun AboutScreen(
     dark: Boolean,
@@ -125,10 +144,8 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val version = remember { appVersionName(context) }
-    val bg = if (dark) Color(0xFF0A0A0B) else Color(0xFFF7F7F8)
-    val ink = if (dark) Color(0xFFF7F7F8) else Color(0xFF0A0A0B)
-    val accent = Color(0xFFFF4F00) // International Orange: the page's only accent
-    val mid = Color(0xFF8D8B86)
+    val ink = Color(0xFFF6F3FF)
+    val mid = Color(0xFFB9ADDC)
     val line = ink.copy(alpha = 0.14f)
 
     // every feature of the page: title + description (strings are in strings.xml)
@@ -150,7 +167,6 @@ fun AboutScreen(
     val head1 = aboutTitle.substringBefore(' ')
     val head2 = aboutTitle.substringAfter(' ', aboutTitle)
     val tagline = stringResource(R.string.about_tagline)
-    val versionText = if (version.isNotEmpty()) stringResource(R.string.about_version, version) else ""
     val descTitle = stringResource(R.string.about_desc_title)
     val desc = stringResource(R.string.about_desc)
     val subtitle = stringResource(R.string.about_subtitle)
@@ -161,7 +177,15 @@ fun AboutScreen(
     val scroll = rememberScrollState()
     val path = remember { RibbonPath() }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(bg)) {
+    // the page's clock (0..2π every 30 s): everything that breathes uses whole multiples of it, so it loops without a seam
+    val clock = rememberInfiniteTransition(label = "about-clock").animateFloat(
+        initialValue = 0f,
+        targetValue = TWO_PI,
+        animationSpec = infiniteRepeatable(tween(30000, easing = LinearEasing)),
+        label = "clock"
+    )
+
+    BoxWithConstraints(Modifier.fillMaxSize().background(AU_BASE)) {
         val dens = LocalDensity.current
         val wPx = with(dens) { maxWidth.toPx() }
         val hPx = with(dens) { maxHeight.toPx() }
@@ -169,7 +193,7 @@ fun AboutScreen(
         val trackDp = with(dens) { trackPx.toDp() }
         val pinPx = trackPx - hPx
 
-        // the smoothed progress of the stage (0..1): it follows the scroll with a soft lag, like the site
+        // the smoothed progress of the stage (0..1): it follows the scroll with a soft lag
         val p = remember { mutableFloatStateOf(0f) }
         LaunchedEffect(pinPx) {
             snapshotFlow { scroll.value }.collectLatest { sv ->
@@ -187,11 +211,14 @@ fun AboutScreen(
             }
         }
 
+        // the aurora: slow colour fields that drift with time and flow with the scroll
+        AuroraBackground(clock, p) { 1f - 0.45f * vnSpan(scroll.value.toFloat(), pinPx, pinPx + hPx) }
+
         // the scrolling world: an empty track (where the stage stays pinned), then the normal content
         Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
             Spacer(Modifier.height(trackDp))
             AboutContent(
-                ink = ink, mid = mid, line = line, accent = accent,
+                ink = ink, mid = mid,
                 scroll = scroll, wPx = wPx, hPx = hPx,
                 appName = appName, version = version,
                 subtitle = subtitle, descTitle = descTitle, desc = desc,
@@ -210,9 +237,8 @@ fun AboutScreen(
                 }
         ) {
             AboutStage(
-                p = p, wPx = wPx, hPx = hPx, path = path, features = features,
-                head1 = head1, head2 = head2, tagline = tagline,
-                bg = bg, ink = ink, mid = mid, line = line, accent = accent, dark = dark
+                p = p, clock = clock, wPx = wPx, hPx = hPx, path = path, features = features,
+                head1 = head1, head2 = head2, tagline = tagline, ink = ink, mid = mid
             )
         }
 
@@ -222,7 +248,7 @@ fun AboutScreen(
                 Modifier
                     .matchParentSize()
                     .graphicsLayer { alpha = vnSpan(scroll.value.toFloat(), pinPx, pinPx + 0.15f * hPx) }
-                    .background(Brush.verticalGradient(listOf(bg.copy(alpha = 0.95f), bg.copy(alpha = 0f))))
+                    .background(Brush.verticalGradient(listOf(AU_BASE.copy(alpha = 0.95f), AU_BASE.copy(alpha = 0f))))
             )
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(
@@ -235,10 +261,10 @@ fun AboutScreen(
                     Image(
                         painter = painterResource(R.drawable.about_app_icon),
                         contentDescription = null,
-                        modifier = Modifier.size(24.dp).clip(RoundedCornerShape(2.dp)),
+                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)),
                         contentScale = ContentScale.Crop
                     )
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(10.dp))
                     BasicText(
                         appName.uppercase(),
                         style = TextStyle(
@@ -249,17 +275,46 @@ fun AboutScreen(
                         )
                     )
                     Spacer(Modifier.weight(1f))
-                    // the only button left (the page needs a way out): a thin outlined pill, like the site's
+                    // a glass button (the page needs a way out)
                     Box(
                         Modifier
-                            .size(38.dp)
-                            .border(1.dp, ink.copy(alpha = 0.55f))
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
                             .pointerInput(onClose) { detectTapGestures { onClose() } },
                         contentAlignment = Alignment.Center
                     ) { GlyphIcon(R.drawable.ic_close, ink, 16.dp) }
                 }
             }
         }
+    }
+}
+
+/** The moving colour fields behind everything (violet, magenta, cyan, blue), drifting on the clock and with the scroll. */
+@Composable
+private fun AuroraBackground(clock: State<Float>, p: State<Float>, fade: () -> Float) {
+    Canvas(Modifier.fillMaxSize()) {
+        val t = clock.value
+        val pp = p.value
+        val w = size.width
+        val h = size.height
+        val k = fade()
+        fun blob(color: Color, cx: Float, cy: Float, r: Float, a: Float) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    listOf(color.copy(alpha = a * k), color.copy(alpha = 0f)),
+                    center = Offset(cx, cy),
+                    radius = r
+                ),
+                radius = r,
+                center = Offset(cx, cy)
+            )
+        }
+        blob(AU_VIOLET, w * (0.25f + 0.20f * sin(t)), h * (0.20f + 0.10f * cos(t * 2f)) + pp * h * 0.25f, w * 1.15f, 0.90f)
+        blob(AU_MAGENTA, w * (0.88f + 0.14f * cos(t * 2f)), h * (0.45f + 0.12f * sin(t)) - pp * h * 0.10f, w * 0.95f, 0.55f)
+        blob(AU_CYAN, w * (0.12f + 0.18f * sin(t * 2f + 1f)), h * (0.86f - 0.12f * cos(t)) - pp * h * 0.20f, w * 0.90f, 0.42f)
+        blob(AU_BLUE, w * (0.70f + 0.20f * cos(t + 2f)), h * (0.10f + 0.08f * sin(t * 3f)) + pp * h * 0.50f, w * 0.80f, 0.50f)
     }
 }
 
@@ -270,6 +325,7 @@ fun AboutScreen(
 @Composable
 private fun AboutStage(
     p: State<Float>,
+    clock: State<Float>,
     wPx: Float,
     hPx: Float,
     path: RibbonPath,
@@ -277,64 +333,50 @@ private fun AboutStage(
     head1: String,
     head2: String,
     tagline: String,
-    bg: Color,
     ink: Color,
-    mid: Color,
-    line: Color,
-    accent: Color,
-    dark: Boolean
+    mid: Color
 ) {
     val dens = LocalDensity.current
     val baseWdp = 190.dp
     val baseHdp = baseWdp * (CARD_H / CARD_W)
-    val fs = 70.sp
+    val fs = 80.sp
     val fsPx = with(dens) { fs.toPx() }
     val n = features.size
     val cols = 2
     val rows = (n + cols - 1) / cols
+    val headBrush = remember { Brush.horizontalGradient(listOf(AU_CYAN, AU_PURPLE, AU_MAGENTA)) }
 
     // the stage is always left-to-right (like the site); the Arabic words still read right-to-left by themselves
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Box(Modifier.fillMaxSize()) {
-            // the page's grid: four columns of hairlines (Swiss), flat, no gradients
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        for (k in 1..3) {
-                            val x = size.width * k / 4f
-                            drawLine(line, Offset(x, 0f), Offset(x, size.height), strokeWidth = 1f)
-                        }
+            // three dashed rings turning around the centre: they come in with the headline and leave when the grid lands
+            Canvas(Modifier.fillMaxSize()) {
+                val pp = p.value
+                val a = vnSpan(pp, 0.02f, 0.18f) * (1f - vnSpan(pp, 0.66f, 0.86f))
+                if (a > 0.01f) {
+                    val f01 = clock.value / TWO_PI
+                    val c = Offset(size.width / 2f, size.height * 0.5f)
+                    val radii = floatArrayOf(0.62f, 0.98f, 1.36f)
+                    val tints = arrayOf(AU_CYAN, AU_PURPLE, AU_MAGENTA)
+                    for (k in 0..2) {
+                        val dash = 10.dp.toPx()
+                        val gap = (8 + k * 8).dp.toPx()
+                        val dir = if (k % 2 == 0) 1f else -1f
+                        drawCircle(
+                            color = tints[k].copy(alpha = 0.55f * a),
+                            radius = size.width * radii[k] * (0.92f + 0.08f * vnEase(vnSpan(pp, 0f, 0.3f))),
+                            center = c,
+                            style = Stroke(
+                                width = 1.5f * density,
+                                pathEffect = PathEffect.dashPathEffect(
+                                    floatArrayOf(dash, gap),
+                                    dir * f01 * (dash + gap) * 40f
+                                )
+                            )
+                        )
                     }
-            )
-            // the thin cross line with its "swipe up" hint
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp)
-                    .offset { IntOffset(0, (hPx * 0.375f).roundToInt() - 9.dp.roundToPx()) }
-                    .graphicsLayer { alpha = 1f - vnSpan(p.value, 0f, 0.05f) },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(line))
-                BasicText(
-                    "اسحب لأعلى",
-                    modifier = Modifier.background(bg).padding(horizontal = 12.dp),
-                    style = TextStyle(color = mid, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                )
+                }
             }
-            // the rule across the middle (draws itself near the end, behind the cards)
-            Box(
-                Modifier
-                    .offset { IntOffset((wPx * 0.035f).roundToInt(), (hPx * 0.5f).roundToInt()) }
-                    .fillMaxWidth(0.93f)
-                    .height(1.dp)
-                    .graphicsLayer {
-                        scaleX = vnEase(vnSpan(p.value, 0.72f, 0.86f))
-                        transformOrigin = TransformOrigin(0f, 0.5f)
-                    }
-                    .background(line)
-            )
 
             // the headline: two lines running across the page in opposite directions
             BasicText(
@@ -349,7 +391,14 @@ private fun AboutStage(
                         translationX = run * wPx / 100f - 0.075f * wPx
                         translationY = rise * 0.34f * hPx
                     },
-                style = TextStyle(color = ink, fontSize = fs, lineHeight = fs, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp, textAlign = TextAlign.Center),
+                style = TextStyle(
+                    color = ink,
+                    fontSize = fs,
+                    lineHeight = fs,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    shadow = Shadow(Color.White.copy(alpha = 0.35f), blurRadius = 36f)
+                ),
                 softWrap = false,
                 maxLines = 1
             )
@@ -365,7 +414,14 @@ private fun AboutStage(
                         translationX = -run * wPx / 100f + 0.075f * wPx
                         translationY = rise * 0.34f * hPx
                     },
-                style = TextStyle(color = accent, fontSize = fs, lineHeight = fs, fontWeight = FontWeight.Bold, letterSpacing = (-2).sp, textAlign = TextAlign.Center),
+                style = TextStyle(
+                    brush = headBrush,
+                    fontSize = fs,
+                    lineHeight = fs,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    shadow = Shadow(AU_MAGENTA.copy(alpha = 0.55f), blurRadius = 48f)
+                ),
                 softWrap = false,
                 maxLines = 1
             )
@@ -392,7 +448,40 @@ private fun AboutStage(
                 )
             }
 
-            // the folio: a progress hairline and a counter of the cards that have landed
+            // the scroll hint: a capsule with a dot that keeps sliding down (leaves with the first scroll)
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 120.dp)
+                    .graphicsLayer { alpha = 1f - vnSpan(p.value, 0f, 0.05f) },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    Modifier
+                        .size(24.dp, 40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(1.5.dp, ink.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(
+                        Modifier
+                            .padding(top = 8.dp)
+                            .graphicsLayer {
+                                val s01 = sin(clock.value * 12f) * 0.5f + 0.5f
+                                translationY = s01 * 12.dp.toPx()
+                                alpha = 1f - 0.6f * s01
+                            }
+                            .size(4.dp, 8.dp)
+                            .clip(CircleShape)
+                            .background(ink)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                BasicText("اسحب لأعلى", style = TextStyle(color = mid, fontSize = 12.sp, fontWeight = FontWeight.Medium))
+            }
+
+            // the folio: a glowing progress line and a counter of the cards that have landed
             val landed by remember(n) {
                 derivedStateOf { (vnSpan(p.value, RIB_A, RIB_B + 0.08f) * n).toInt().coerceIn(0, n) }
             }
@@ -403,8 +492,7 @@ private fun AboutStage(
                     .navigationBarsPadding()
                     .padding(start = 24.dp, end = 24.dp, bottom = 18.dp)
             ) {
-                Box(Modifier.fillMaxWidth().height(2.dp)) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+                Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.12f))) {
                     Box(
                         Modifier
                             .fillMaxSize()
@@ -412,7 +500,7 @@ private fun AboutStage(
                                 scaleX = p.value
                                 transformOrigin = TransformOrigin(0f, 0.5f)
                             }
-                            .background(accent)
+                            .background(Brush.horizontalGradient(listOf(AU_CYAN, AU_PURPLE, AU_MAGENTA)))
                     )
                 }
                 Spacer(Modifier.height(10.dp))
@@ -424,13 +512,13 @@ private fun AboutStage(
 
             // the faces of the cards: each one is drawn once into a bitmap (invisible here) ...
             val faces = remember(n) { mutableStateListOf<Bitmap?>().apply { repeat(n) { add(null) } } }
-            val padDp = 3.dp // transparent margin so the bent edges are smooth (anti-aliased)
+            val padDp = 4.dp // transparent margin so the bent edges are smooth (anti-aliased)
             val padX = padDp.value / baseWdp.value
             val padY = padDp.value / baseHdp.value
             features.forEachIndexed { i, (title, _) ->
                 val look = FEATURE_LOOKS[i % FEATURE_LOOKS.size]
                 val layer = rememberGraphicsLayer()
-                LaunchedEffect(dark, title) {
+                LaunchedEffect(title) {
                     var tries = 0
                     while (layer.size == IntSize.Zero && tries < 60) { withFrameNanos { }; tries++ }
                     withFrameNanos { }
@@ -450,13 +538,13 @@ private fun AboutStage(
                 ) {
                     Box(Modifier.padding(padDp)) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                            RibbonCard(i + 1, title, look, dark, ink, mid, accent, i % 5 == 0, baseWdp, baseHdp)
+                            RibbonCard(i + 1, title, look, baseWdp, baseHdp)
                         }
                     }
                 }
             }
 
-            // ... then every card is bent along the ribbon as a mesh (like the site), sweeps through space and lands in the grid
+            // ... then every card is bent along the ribbon as a mesh, sweeps through space and lands in the grid
             val paint = remember {
                 android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
             }
@@ -464,12 +552,13 @@ private fun AboutStage(
             val order = remember(n) { IntArray(n) }
             Canvas(Modifier.fillMaxSize()) {
                 val pp = p.value
+                val t = clock.value
                 var cnt = 0
                 for (i in 0 until n) {
                     val m = meshes[i]
                     m.visible = false
                     if (faces[i] == null) continue
-                    meshCard(i, n, pp, wPx, hPx, cols, rows, padX, padY, path, m)
+                    meshCard(i, n, pp, wPx, hPx, cols, rows, padX, padY, path, t, m)
                     if (m.visible) order[cnt++] = i
                 }
                 // far cards first, near cards on top
@@ -496,60 +585,79 @@ private fun AboutStage(
 }
 
 /**
- * One card of the ribbon (drawn at a fixed size; the mesh bends it). A flat Swiss poster: a huge folio number, the
- * feature's icon, a hairline and the title. Every fifth card is filled with the accent.
+ * One card of the ribbon (drawn at a fixed size; the mesh bends it): a glass card in the feature's own colours -
+ * a glossy wash from the top corner, a bright rim, a frosted icon bubble, a huge ghost number and the title.
  */
 @Composable
 private fun RibbonCard(
     number: Int,
     title: String,
     look: FeatureLook,
-    dark: Boolean,
-    ink: Color,
-    mid: Color,
-    accent: Color,
-    hot: Boolean,
     w: Dp,
     h: Dp
 ) {
-    val shape = RoundedCornerShape(2.dp)
-    val ground = if (hot) accent else if (dark) Color(0xFF151517) else Color(0xFFFFFFFF)
-    val fg = if (hot) Color(0xFF0A0A0B) else ink
-    val sub = if (hot) Color(0xFF0A0A0B).copy(alpha = 0.55f) else ink.copy(alpha = 0.16f)
+    val shape = RoundedCornerShape(18.dp)
     Box(
         Modifier
             .size(w, h)
             .clip(shape)
-            .background(ground)
-            .border(1.dp, if (hot) accent else ink.copy(alpha = 0.14f), shape)
+            .background(Brush.linearGradient(listOf(look.from, look.to)))
+            .border(
+                1.dp,
+                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.75f), Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.30f))),
+                shape
+            )
     ) {
+        // glossy wash: light from the top corner, a little shade at the bottom
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.34f),
+                        0.45f to Color.White.copy(alpha = 0.03f),
+                        1f to Color.Black.copy(alpha = 0.30f)
+                    )
+                )
+        )
+        // the huge ghost number, half out of the card
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BasicText(
                 "%02d".format(number),
-                modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 6.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).absoluteOffset(x = 6.dp, y = 22.dp),
                 style = TextStyle(
-                    color = fg,
-                    fontSize = 64.sp,
-                    lineHeight = 64.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-2).sp
-                )
+                    color = Color.White.copy(alpha = 0.16f),
+                    fontSize = 104.sp,
+                    lineHeight = 104.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-4).sp
+                ),
+                softWrap = false,
+                maxLines = 1
             )
         }
-        GlyphIcon(look.icon, fg, 22.dp, Modifier.align(Alignment.TopEnd).padding(14.dp))
+        // frosted bubble with the icon
         Box(
             Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 12.dp, end = 12.dp, bottom = 40.dp)
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(sub)
-        )
+                .align(Alignment.TopStart)
+                .padding(12.dp)
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.22f))
+                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) { GlyphIcon(look.icon, Color.White, 20.dp) }
         BasicText(
             title,
-            modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            style = TextStyle(color = fg, fontSize = 15.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium),
-            maxLines = 1
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = 14.dp, end = 14.dp, bottom = 13.dp),
+            style = TextStyle(
+                color = Color.White,
+                fontSize = 17.sp,
+                lineHeight = 21.sp,
+                fontWeight = FontWeight.Bold,
+                shadow = Shadow(Color.Black.copy(alpha = 0.35f), blurRadius = 8f)
+            ),
+            maxLines = 2
         )
     }
 }
@@ -562,8 +670,6 @@ private fun RibbonCard(
 private fun AboutContent(
     ink: Color,
     mid: Color,
-    line: Color,
-    accent: Color,
     scroll: ScrollState,
     wPx: Float,
     hPx: Float,
@@ -581,6 +687,7 @@ private fun AboutContent(
     val heights = remember(n) { FloatArray(n) }
     val bigFs = with(LocalDensity.current) { (wPx * 0.19f).toSp() }
     val pad = 24.dp
+    val rim = Color.White.copy(alpha = 0.16f)
 
     // how "lit" a row is: 1 when it crosses the reading line (a bit below the middle of the screen), 0 far from it
     fun focusOf(i: Int): Float {
@@ -594,41 +701,47 @@ private fun AboutContent(
             .navigationBarsPadding()
             .padding(top = 96.dp, bottom = 40.dp)
     ) {
-        Row(Modifier.padding(horizontal = pad), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(8.dp).background(accent))
-            Spacer(Modifier.width(10.dp))
-            BasicText(subtitle, style = TextStyle(color = mid, fontSize = 12.sp, fontFamily = FontFamily.Monospace))
+        Row(
+            Modifier
+                .padding(horizontal = pad)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.07f))
+                .border(1.dp, rim, CircleShape)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(AU_CYAN))
+            Spacer(Modifier.width(8.dp))
+            BasicText(subtitle, style = TextStyle(color = ink, fontSize = 12.sp, fontFamily = FontFamily.Monospace))
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(20.dp))
         BasicText(
             descTitle,
             modifier = Modifier.padding(horizontal = pad),
-            style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 50.sp)
+            style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
         )
         Spacer(Modifier.height(20.dp))
         BasicText(
             desc,
             modifier = Modifier.padding(horizontal = pad),
-            style = TextStyle(color = ink.copy(alpha = 0.82f), fontSize = 16.sp, lineHeight = 28.sp, textAlign = TextAlign.Start)
+            style = TextStyle(color = ink.copy(alpha = 0.84f), fontSize = 16.sp, lineHeight = 28.sp, textAlign = TextAlign.Start)
         )
 
-        // two real numbers, set as a ruled strip
-        Spacer(Modifier.height(44.dp))
-        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
-        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-            AboutStat("$n", "ميزة", ink, mid, accent)
-            if (version.isNotEmpty()) {
-                Box(Modifier.width(1.dp).fillMaxHeight().background(line))
-                AboutStat(version, "الإصدار", ink, mid, accent)
-            }
+        // two real numbers on glass tiles
+        Spacer(Modifier.height(36.dp))
+        Row(
+            Modifier.padding(horizontal = pad),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            AboutStat("$n", "ميزة", mid, AU_CYAN, AU_BLUE)
+            if (version.isNotEmpty()) AboutStat(version, "الإصدار", mid, AU_PURPLE, AU_MAGENTA)
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
 
-        Spacer(Modifier.height(80.dp))
+        Spacer(Modifier.height(72.dp))
         BasicText(
             featuresTitle,
             modifier = Modifier.padding(horizontal = pad),
-            style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 50.sp)
+            style = TextStyle(color = ink, fontSize = 46.sp, lineHeight = 52.sp, fontWeight = FontWeight.Bold)
         )
         Spacer(Modifier.height(6.dp))
         BasicText(
@@ -636,12 +749,12 @@ private fun AboutContent(
             modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(color = mid, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
         )
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(24.dp))
 
         features.forEachIndexed { i, (title, body) ->
             AboutFeatureRow(
                 index = i, title = title, body = body,
-                ink = ink, mid = mid, line = line, accent = accent,
+                ink = ink, mid = mid,
                 focus = { focusOf(i) },
                 onPlaced = { top, h ->
                     tops[i] = top + scroll.value
@@ -649,55 +762,68 @@ private fun AboutContent(
                 }
             )
         }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(line))
 
-        // the name of the app, set as wide as the page
-        Spacer(Modifier.height(64.dp))
+        // the name of the app, as wide as the page, in aurora colours
+        Spacer(Modifier.height(56.dp))
         BasicText(
             appName.uppercase(),
             modifier = Modifier.padding(horizontal = pad),
             style = TextStyle(
-                color = ink,
+                brush = Brush.horizontalGradient(listOf(AU_CYAN, AU_PURPLE, AU_MAGENTA)),
                 fontSize = bigFs,
                 lineHeight = bigFs,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-3).sp
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-3).sp,
+                shadow = Shadow(AU_MAGENTA.copy(alpha = 0.45f), blurRadius = 60f)
             ),
             softWrap = false,
             maxLines = 1
         )
-        Spacer(Modifier.height(16.dp))
-        Box(Modifier.padding(horizontal = pad).width(48.dp).height(3.dp).background(accent))
+        if (version.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                BasicText(
+                    "v$version",
+                    modifier = Modifier.padding(horizontal = pad),
+                    style = TextStyle(color = mid, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                )
+            }
+        }
     }
 }
 
-/** One number of the strip: a thin accent bar, the value (always left-to-right), and its label. */
+/** One number on a glass tile: the value (left-to-right, in a two-colour gradient) and its label. */
 @Composable
-private fun RowScope.AboutStat(value: String, label: String, ink: Color, mid: Color, accent: Color) {
-    Column(Modifier.weight(1f).padding(horizontal = 24.dp, vertical = 24.dp)) {
-        Box(Modifier.width(24.dp).height(2.dp).background(accent))
-        Spacer(Modifier.height(16.dp))
+private fun RowScope.AboutStat(value: String, label: String, mid: Color, from: Color, to: Color) {
+    val shape = RoundedCornerShape(24.dp)
+    Column(
+        Modifier
+            .weight(1f)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+            .padding(horizontal = 20.dp, vertical = 20.dp)
+    ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             BasicText(
                 value,
                 style = TextStyle(
-                    color = ink,
-                    fontSize = 52.sp,
-                    lineHeight = 54.sp,
-                    fontWeight = FontWeight.Light,
-                    letterSpacing = (-1).sp
+                    brush = Brush.linearGradient(listOf(from, to)),
+                    fontSize = 54.sp,
+                    lineHeight = 58.sp,
+                    fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         BasicText(label, style = TextStyle(color = mid, fontSize = 13.sp))
     }
 }
 
 /**
- * One feature, ruled like a Swiss index: a huge folio number, the title, the text.
- * While the row crosses the reading line its number turns orange, its rule draws itself and its text brightens.
+ * One feature on a glass card. While the card crosses the reading line it grows a little, glows in the feature's own
+ * colours, its rim lights up, its number fills with colour and its badge pops.
  */
 @Composable
 private fun AboutFeatureRow(
@@ -706,75 +832,89 @@ private fun AboutFeatureRow(
     body: String,
     ink: Color,
     mid: Color,
-    line: Color,
-    accent: Color,
     focus: () -> Float,
     onPlaced: (top: Float, height: Float) -> Unit
 ) {
     val look = FEATURE_LOOKS[index % FEATURE_LOOKS.size]
     val num = "%02d".format(index + 1)
-    Column(
+    val shape = RoundedCornerShape(26.dp)
+    val tint = Brush.linearGradient(listOf(look.from, look.to))
+    Box(
         Modifier
             .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 7.dp)
             .onGloballyPositioned { onPlaced(it.positionInRoot().y, it.size.height.toFloat()) }
     ) {
-        Box(Modifier.fillMaxWidth().height(2.dp)) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(line))
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val f = focus()
+                    scaleX = 1f + 0.025f * f
+                    scaleY = 1f + 0.025f * f
+                    alpha = 0.72f + 0.28f * f
+                }
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.06f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), shape)
+        ) {
+            // the glow in the feature's colour, and a lit rim
             Box(
                 Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = focus()
-                        transformOrigin = TransformOrigin(1f, 0.5f)
-                    }
-                    .background(accent)
+                    .matchParentSize()
+                    .graphicsLayer { alpha = focus() }
+                    .background(Brush.radialGradient(listOf(look.from.copy(alpha = 0.38f), Color.Transparent)))
             )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
-            verticalAlignment = Alignment.Top
-        ) {
-            Box(Modifier.width(96.dp)) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val st = TextStyle(
-                        fontSize = 56.sp,
-                        lineHeight = 56.sp,
-                        fontWeight = FontWeight.Light,
-                        letterSpacing = (-2).sp
-                    )
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = focus() }
+                    .border(1.dp, tint, shape)
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(Modifier.width(78.dp)) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        val st = TextStyle(fontSize = 48.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold)
+                        BasicText(
+                            num,
+                            modifier = Modifier.graphicsLayer { alpha = (1f - focus()) * 0.30f },
+                            style = st.copy(color = ink)
+                        )
+                        BasicText(
+                            num,
+                            modifier = Modifier.graphicsLayer { alpha = focus() },
+                            style = st.copy(brush = tint)
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
                     BasicText(
-                        num,
-                        modifier = Modifier.graphicsLayer { alpha = (1f - focus()) * 0.22f },
-                        style = st.copy(color = ink)
+                        title,
+                        style = TextStyle(color = ink, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
                     )
+                    Spacer(Modifier.height(8.dp))
                     BasicText(
-                        num,
-                        modifier = Modifier.graphicsLayer { alpha = focus() },
-                        style = st.copy(color = accent)
+                        body,
+                        style = TextStyle(
+                            color = ink.copy(alpha = 0.72f),
+                            fontSize = 15.sp,
+                            lineHeight = 25.sp,
+                            textAlign = TextAlign.Start
+                        )
                     )
                 }
+                Spacer(Modifier.width(14.dp))
+                Box(
+                    Modifier.graphicsLayer {
+                        val sc = 0.88f + 0.17f * focus()
+                        scaleX = sc
+                        scaleY = sc
+                    }
+                ) { FeatureBadge(look, 44.dp, 20.dp, ink) }
             }
-            Column(Modifier.weight(1f).graphicsLayer { alpha = 0.6f + 0.4f * focus() }) {
-                BasicText(
-                    title,
-                    style = TextStyle(color = ink, fontSize = 21.sp, lineHeight = 28.sp, fontWeight = FontWeight.Medium)
-                )
-                Spacer(Modifier.height(8.dp))
-                BasicText(
-                    body,
-                    style = TextStyle(
-                        color = ink.copy(alpha = 0.7f),
-                        fontSize = 15.sp,
-                        lineHeight = 25.sp,
-                        textAlign = TextAlign.Start
-                    )
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            GlyphIcon(
-                look.icon, accent, 22.dp,
-                Modifier.padding(top = 4.dp).graphicsLayer { alpha = 0.3f + 0.7f * focus() }
-            )
         }
     }
 }
@@ -916,7 +1056,7 @@ private class RibbonPath {
  */
 private fun meshCard(
     i: Int, n: Int, pp: Float, wPx: Float, hPx: Float, cols: Int, rows: Int,
-    padX: Float, padY: Float, path: RibbonPath, m: CardMesh
+    padX: Float, padY: Float, path: RibbonPath, t: Float, m: CardMesh
 ) {
     val total = path.length + n * STEP
     val head = vnMix(0f, total, vnSpan(pp, RIB_A, RIB_B))
@@ -940,7 +1080,7 @@ private fun meshCard(
                 val ul = sqrt(ux * ux + uy * uy + uz * uz).coerceAtLeast(1e-6f)
                 ux /= ul; uy /= ul; uz /= ul
                 val px = path.ox + ux * lv * CARD_H
-                val py = path.oy + uy * lv * CARD_H
+                val py = path.oy + uy * lv * CARD_H + sin((s + lu * CARD_W) * 2.2f + t * 6f) * 0.07f // the ribbon ripples like cloth
                 val pz = path.oz + uz * lv * CARD_H
                 val d = max(0.5f, -pz)
                 val idx = (iy * (NX + 1) + ix) * 2
@@ -970,7 +1110,7 @@ private fun meshCard(
         val ox = dxk * vw * 0.62f * (1f - q)
         val oy = dyk * vh * (if (c == 1) 0.95f else 0.34f) * (1f - q)
         val kk = (c - 1).toFloat()
-        val tilt = (1f - q) * 0.22f * (if (kk == 0f) 0.5f else kk) * dyk
+        val tilt = (1f - q) * 0.22f * (if (kk == 0f) 0.5f else kk) * dyk + sin(t * 3f + i * 1.3f) * 0.012f * q
         val cs = cos(tilt)
         val sn = sin(tilt)
         for (iy in 0..NY) {
@@ -978,7 +1118,7 @@ private fun meshCard(
             for (ix in 0..NX) {
                 val x = (ix / NX.toFloat() - 0.5f) * cw * (1f + 2f * padX)
                 val wx = gx + ox + x * cs - y * sn
-                val wy = gy + oy + x * sn + y * cs
+                val wy = gy + oy + x * sn + y * cs + sin(t * 6f + i * 0.9f) * 0.06f * q // landed cards float gently
                 val d = GZ + (1f - q) * 0.6f * sin(ix / NX.toFloat() * Math.PI.toFloat())
                 val idx = (iy * (NX + 1) + ix) * 2
                 r[idx] = wPx / 2f + wx * k / d
