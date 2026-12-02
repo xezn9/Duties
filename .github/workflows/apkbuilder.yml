@@ -92,7 +92,8 @@ jobs:
                           rel.minifyEnabled = true
                           rel.shrinkResources = true
                           rel.proguardFiles(android.getDefaultProguardFile('proguard-android-optimize.txt'))
-                          rel.signingConfig = android.signingConfigs.getByName('debug')
+                          def dbg = android.buildTypes.findByName('debug')
+                          rel.signingConfig = (dbg != null && dbg.signingConfig != null) ? dbg.signingConfig : android.signingConfigs.getByName('debug')
                       }
                   }
               }
