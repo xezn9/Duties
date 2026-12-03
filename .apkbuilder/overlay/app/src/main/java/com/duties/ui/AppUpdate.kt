@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
@@ -356,13 +357,16 @@ private fun UpdateSheet(
     }
 }
 
-/** The picture of the app, huge and blurred, fading into the sheet colour: the top of the sheet glows with it. */
+/**
+ * The same picture as the icon, as wide as the sheet and a little blurred, behind everything. It stays visible at the
+ * top and fades away only toward its bottom edge, into the colour of the sheet.
+ */
 @Composable
 private fun UpdateBlurBackground(dark: Boolean) {
     if (Build.VERSION.SDK_INT < 31) return          // no blur below Android 12: the plain sheet is better than a sharp picture
     val sheet = IosSheetColors.sheet(dark)
-    // clipToBounds: the picture is scaled up and blurred, without the clip it spills below this box (the grey block)
-    Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clipToBounds()) {
+    // clipToBounds: the picture is scaled up a little (so the blurred edges are not seen); without the clip it would spill out
+    Box(Modifier.fillMaxWidth().aspectRatio(1f).clipToBounds()) {
         Image(
             painter = painterResource(R.drawable.about_app_icon),
             contentDescription = null,
@@ -370,13 +374,18 @@ private fun UpdateBlurBackground(dark: Boolean) {
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = 1.6f
-                    scaleY = 1.6f
-                    alpha = if (dark) 0.55f else 0.38f
-                    renderEffect = blurEffect(46.dp.toPx())
+                    scaleX = 1.12f
+                    scaleY = 1.12f
+                    alpha = if (dark) 0.62f else 0.45f
+                    renderEffect = blurEffect(11.dp.toPx())
                 }
         )
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, sheet))))
+        // clear for the upper part, then it melts into the sheet colour at the bottom edge of the picture
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(0f to Color.Transparent, 0.38f to Color.Transparent, 1f to sheet)
+            )
+        )
     }
 }
 
