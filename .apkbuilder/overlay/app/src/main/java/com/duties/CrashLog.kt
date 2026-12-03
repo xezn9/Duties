@@ -159,7 +159,7 @@ object CrashLog {
         // an old pile (rules not published yet / no internet for weeks) never grows without end
         val old = dir.listFiles()?.sortedBy { it.name }.orEmpty()
         if (old.size >= MAX_PENDING) old.take(old.size - MAX_PENDING + 1).forEach { it.delete() }
-        val id = "%013d_%04d".format(time, (0..9999).random())
+        val id = "%013d_%04d".format(java.util.Locale.ROOT, time, (0..9999).random())
         File(dir, "$id.json").writeText(json.toString())
     }
 
@@ -266,7 +266,7 @@ object CrashLog {
             @Suppress("DEPRECATION")
             pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES).signatures?.firstOrNull()
         }
-        MessageDigest.getInstance("SHA-1").digest(sig!!.toByteArray()).joinToString("") { "%02X".format(it) }
+        MessageDigest.getInstance("SHA-1").digest(sig!!.toByteArray()).joinToString("") { "%02X".format(java.util.Locale.ROOT, it) }
     }.getOrNull()
 
     /** Fallback: the same document through the Firebase SDK (only from the background, never inside the crash handler). */

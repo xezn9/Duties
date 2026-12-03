@@ -218,7 +218,7 @@ internal object AerisImages {
 
     fun decode(ctx: Context, idx: Int, sample: Int): ImageBitmap {
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = ctx.assets.open("aeris/p%02d.webp".format(idx)).use {
+        val bmp = ctx.assets.open("aeris/p%02d.webp".format(java.util.Locale.ROOT, idx)).use {
             BitmapFactory.decodeStream(it, null, opts)!!
         }
         bmp.setHasMipMap(true)
