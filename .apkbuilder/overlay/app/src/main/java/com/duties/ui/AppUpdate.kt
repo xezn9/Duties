@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -360,7 +361,8 @@ private fun UpdateSheet(
 private fun UpdateBlurBackground(dark: Boolean) {
     if (Build.VERSION.SDK_INT < 31) return          // no blur below Android 12: the plain sheet is better than a sharp picture
     val sheet = IosSheetColors.sheet(dark)
-    Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f)) {
+    // clipToBounds: the picture is scaled up and blurred, without the clip it spills below this box (the grey block)
+    Box(Modifier.fillMaxWidth().fillMaxHeight(0.78f).clipToBounds()) {
         Image(
             painter = painterResource(R.drawable.about_app_icon),
             contentDescription = null,
