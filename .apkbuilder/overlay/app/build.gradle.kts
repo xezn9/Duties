@@ -20,8 +20,8 @@ android {
         applicationId = "com.duties"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 2.1
+        versionName = "1.2"
     }
 
     // Fixed keystore -> the SHA-1 never changes between GitHub builds (needed for Google sign-in).
