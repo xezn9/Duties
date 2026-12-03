@@ -476,4 +476,7 @@
     <string name="log_delete">حذف</string>
     <string name="log_delete_title">حذف التقرير؟</string>
     <string name="log_delete_message">يُحذف هذا التقرير من الفايربيس نهائياً.</string>
+    <string name="update_new_version">New Version</string>
+    <string name="update_whats_new">What\'s New</string>
+    <string name="update_download">Download now</string>
 </resources>

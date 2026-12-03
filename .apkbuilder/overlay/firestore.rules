@@ -336,6 +336,14 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/channels/$(resource.data.channelId)).data.ownerUid == request.resource.data.uid;
     }
 
+    // appConfig/update : the newest published version of the app (versionCode, versionName, url, notes, enabled). Any signed-in
+    //                    account can read it (Home shows a round update button when versionCode is bigger than the installed one);
+    //                    only the app developer can write it.
+    match /appConfig/{id} {
+      allow read: if signedIn();
+      allow write: if isDeveloper();
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

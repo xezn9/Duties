@@ -387,6 +387,9 @@ fun MainScreen(dark: Boolean, introDelayMs: Int = 200) {
                 }
             )
 
+            // the "new version" sheet (opens from the round update button of Home, see AppUpdate.kt)
+            AppUpdateHost(dark)
+
             ImageViewerHost(viewImage) { viewImage = null }
         }
     }
@@ -598,6 +601,18 @@ private fun TabPage(
                     // raised 11dp: the middle of the button is now level with the middle of the title ("Home, Your chats")
                     .padding(top = 13.dp)
                     .absolutePadding(right = 20.dp)
+            )
+            // the round "new version" button, left of the search button: only while a newer version is published in
+            // Firebase (appConfig/update, see AppUpdate.kt)
+            HomeUpdateButton(
+                backdrop = glassBackdrop,
+                delayMs = if (replay == 0) cascade.base + 200 else HOME_REPLAY_BUTTON_MS + 60,
+                replayKey = replay,
+                modifier = Modifier
+                    .align(if (rtl) Alignment.TopStart else Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 13.dp)
+                    .absolutePadding(right = 78.dp)
             )
         }
     }

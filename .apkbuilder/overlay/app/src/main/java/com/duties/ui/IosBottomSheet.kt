@@ -146,6 +146,8 @@ internal fun IosBottomSheet(
     visible: Boolean,
     dark: Boolean,
     onDismiss: () -> Unit,
+    /** The top of the sheet at rest, as a part of the screen height (0.49 = half of the screen). Smaller = taller sheet. */
+    mediumTop: Float = MEDIUM_TOP,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var shown by remember { mutableStateOf(false) }
@@ -159,7 +161,7 @@ internal fun IosBottomSheet(
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val hidden = with(density) { maxHeight.toPx() }
         val full = WindowInsets.statusBars.getTop(density).toFloat() + with(density) { 10.dp.toPx() }
-        val medium = hidden * MEDIUM_TOP
+        val medium = hidden * mediumTop
         val navBottom = WindowInsets.navigationBars.getBottom(density).toFloat()
         val gap = with(density) { SHEET_GAP.toPx() }
 
