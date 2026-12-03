@@ -479,4 +479,9 @@
     <string name="update_new_version">New Version</string>
     <string name="update_whats_new">What\'s New</string>
     <string name="update_download">Download now</string>
+    <string name="update_downloading">Downloading</string>
+    <string name="update_installing">Installing…</string>
+    <string name="update_allow_install">اسمح للتطبيق بتثبيت التحديثات، ثم ارجع واضغط تنزيل</string>
+    <string name="update_failed">تعذّر تنزيل التحديث، تأكد من الإنترنت وحاول مرة أخرى</string>
+    <string name="update_bad_file">الملف المنزَّل ليس تحديثاً صالحاً لهذا التطبيق، تأكد من رابط التحميل</string>
 </resources>

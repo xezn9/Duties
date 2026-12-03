@@ -13,6 +13,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -148,6 +149,8 @@ internal fun IosBottomSheet(
     onDismiss: () -> Unit,
     /** The top of the sheet at rest, as a part of the screen height (0.49 = half of the screen). Smaller = taller sheet. */
     mediumTop: Float = MEDIUM_TOP,
+    /** Drawn inside the sheet, BEHIND the content (it does not scroll): a picture, a blurred image... */
+    background: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     var shown by remember { mutableStateOf(false) }
@@ -268,6 +271,7 @@ internal fun IosBottomSheet(
                 .pointerInput(Unit) { detectTapGestures { } }          // taps on the sheet do not close it
                 .nestedScroll(sheetScroll)
         ) {
+            background?.invoke(this)
             // taller than the box when it is at half height: the rest comes in when the sheet grows, and when it is full
             // the content scrolls, so everything inside can be reached
             Column(
