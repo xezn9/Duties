@@ -449,4 +449,31 @@
     <string name="chat_bg_import_failed">تعذّر فتح الصورة، جرّب صورة أخرى</string>
     <string name="chat_bg_blur">تمويه الخلفية</string>
     <string name="chat_bg_blur_sub">تجعل الخلفية مموّهة في كل المحادثات</string>
+    <!-- Settings > Log (developer only): crashes / freezes / errors of every user's phone -->
+    <string name="log_row_title">Log</string>
+    <string name="log_row_hint">الكراش والتعطل والأخطاء عند المستخدمين</string>
+    <string name="log_title">Log</string>
+    <string name="log_subtitle">الكراش والتعطل عند المستخدمين</string>
+    <string name="log_loading">جاري التحميل…</string>
+    <string name="log_empty">لا توجد تقارير حتى الآن</string>
+    <string name="log_count">عدد التقارير: %1$d</string>
+    <string name="log_error_permission">ليس لديك صلاحية القراءة. انشر ملف firestore.rules المحدّث من لوحة Firebase.</string>
+    <string name="log_error_other">تعذّر تحميل التقارير (%1$s)</string>
+    <string name="log_kind_crash">كراش</string>
+    <string name="log_kind_error">خطأ</string>
+    <string name="log_kind_anr">تعطل</string>
+    <string name="log_kind_native">كراش النظام</string>
+    <string name="log_not_in_app">السطر مو من كود التطبيق (من مكتبة أو من النظام)</string>
+    <string name="log_f_where">المكان بالكود</string>
+    <string name="log_f_user">المستخدم</string>
+    <string name="log_f_android">الأندرويد والإصدار</string>
+    <string name="log_f_thread">الخيط</string>
+    <string name="log_f_place">المكان بالتطبيق</string>
+    <string name="log_f_details">تفاصيل</string>
+    <string name="log_f_trace">التفاصيل الكاملة</string>
+    <string name="log_copy">نسخ</string>
+    <string name="log_copied">تم النسخ</string>
+    <string name="log_delete">حذف</string>
+    <string name="log_delete_title">حذف التقرير؟</string>
+    <string name="log_delete_message">يُحذف هذا التقرير من الفايربيس نهائياً.</string>
 </resources>

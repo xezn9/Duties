@@ -53,6 +53,8 @@ class DutiesApplication : Application() {
         runCatching { AnimationSpeed.install(this) }
         // the notification channel of the chat pushes (FCM)
         runCatching { Push.createChannel(this) }
+        // the developer's Log page: waiting crash reports are sent to Firestore, freezes (ANR) of the last run are read (see CrashLog.kt)
+        runCatching { CrashLog.start(this) }
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
@@ -60,6 +62,10 @@ class DutiesApplication : Application() {
             } catch (_: Throwable) {
                 // writing the report must never hide the real crash
             }
+            // the same crash, kept for the developer's Log page (sent to Firestore on the next start)
+            CrashLog.record(this, "crash", thread, error)
+            // ...and it is SENT NOW (a plain HTTPS request, at most ~4 seconds), the app may never open again on that phone
+            runCatching { CrashLog.flushBlocking(this) }
             previous?.uncaughtException(thread, error)
         }
     }
@@ -93,6 +99,11 @@ object ErrorReport {
                 appendLine(fb.code.name + ": " + (fb.message ?: ""))
             }
             appendLine()
+        }
+        // ...and also for the developer's Log page (sent to Firestore right now if there is internet)
+        runCatching {
+            CrashLog.record(context, "error", Thread.currentThread(), error, place, "$what\n${details.trim()}".trim())
+            CrashLog.uploadPending(context)
         }
         return try {
             saveCrashReport(

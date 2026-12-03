@@ -7,6 +7,10 @@ rules_version = '2';
 // usernames/{name}   : makes every @username unique (document id = lowercase username)
 // userDirectory/{uid}: email + name + @username of every account. PRIVATE: only the owner and the app developer
 //                      (the account that owns the @username "xezn99") can read it. Only the owner can write it.
+// crashLogs/{id}     : crash / freeze / error reports sent by the phones of ALL users (see CrashLog.kt). Any signed-in account
+//                      (the app sends it from the crash handler with a plain HTTPS request, even before / without sign-in: a crash on the
+//                      login screen must reach the developer too) can ADD one (every field is checked below);
+//                      only the app developer can READ or DELETE them (Settings > Log). Never edited.
 // channels/{id}      : a channel (owner and members can read it; the owner can delete it; a member can leave it)
 //                      isPublic (true = public, false = private) is chosen when the channel is created; channels made
 //                      before this field existed have none and count as public.
@@ -73,6 +77,40 @@ service cloud.firestore {
         && request.auth.uid == uid
         && validDirectory(request.resource.data);
       allow delete: if signedIn() && request.auth.uid == uid;
+    }
+
+    // kind: crash | error | anr | native.  Every field is always sent by the app, so every field is checked.
+    function validCrashLog(d) {
+      return d.keys().hasOnly(['kind', 'time', 'device', 'deviceName', 'manufacturer', 'model', 'androidVersion', 'sdk',
+                               'appVersion', 'uid', 'username', 'name', 'file', 'line', 'where', 'inApp', 'reason', 'trace',
+                               'thread', 'place', 'details'])
+        && d.kind in ['crash', 'error', 'anr', 'native']
+        && d.time is number
+        && d.device is string && d.device.size() <= 100
+        && d.deviceName is string && d.deviceName.size() <= 100
+        && d.manufacturer is string && d.manufacturer.size() <= 60
+        && d.model is string && d.model.size() <= 60
+        && d.androidVersion is string && d.androidVersion.size() <= 20
+        && d.sdk is number
+        && d.appVersion is string && d.appVersion.size() <= 30
+        && d.uid is string && d.uid.size() <= 128
+        && d.username is string && d.username.size() <= 24
+        && d.name is string && d.name.size() <= 24
+        && d.file is string && d.file.size() <= 120
+        && d.line is number
+        && d.where is string && d.where.size() <= 300
+        && d.inApp is bool
+        && d.reason is string && d.reason.size() <= 1500
+        && d.trace is string && d.trace.size() <= 9000
+        && d.thread is string && d.thread.size() <= 60
+        && d.place is string && d.place.size() <= 300
+        && d.details is string && d.details.size() <= 1500;
+    }
+
+    match /crashLogs/{id} {
+      allow read, delete: if isDeveloper();
+      allow create: if validCrashLog(request.resource.data);
+      allow update: if false;
     }
 
     match /users/{uid} {

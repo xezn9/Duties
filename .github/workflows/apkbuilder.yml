@@ -75,6 +75,53 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.14.3'
+      - name: 'تسريع Gradle'
+        working-directory: 'project/'
+        run: |
+          python3 - <<'PY' || true
+          import os, re
+          try:
+              home = os.environ.get('GRADLE_USER_HOME') or os.path.join(os.path.expanduser('~'), '.gradle')
+              os.makedirs(home, exist_ok=True)
+              props, multi = {}, set()
+              try:
+                  with open('gradle.properties', encoding='utf-8', errors='replace') as f:
+                      raw = f.read()
+              except OSError:
+                  raw = ''
+              for ln in raw.splitlines():
+                  t = ln.strip()
+                  if not t or t[0] in '#!':
+                      continue
+                  m = re.match(r'^([A-Za-z0-9_.\-]+)\s*[=:]\s*(.*)$', t)
+                  if m:
+                      props[m.group(1)] = m.group(2)
+                      if m.group(2).endswith('\\'):
+                          multi.add(m.group(1))
+              add = []
+              for k, v in (('org.gradle.parallel', 'true'), ('org.gradle.vfs.watch', 'false')):
+                  if k not in props:
+                      add.append(k + '=' + v)
+              key = 'org.gradle.jvmargs'
+              if key not in multi:
+                  cur = props.get(key)
+                  if cur is None:
+                      add.append(key + '=-Xmx3g -Dfile.encoding=UTF-8')
+                  else:
+                      m = re.search(r'-Xmx(\d+)([kKmMgG]?)', cur)
+                      if m:
+                          mult = {'k': 1 / 1024, 'm': 1, 'g': 1024, '': 1 / 1048576}[m.group(2).lower()]
+                          if int(m.group(1)) * mult < 2048:
+                              add.append(key + '=' + cur[:m.start()] + '-Xmx3g' + cur[m.end():])
+                      else:
+                          add.append(key + '=' + cur + ' -Xmx3g')
+              if add:
+                  with open(os.path.join(home, 'gradle.properties'), 'a', encoding='utf-8') as f:
+                      f.write('\n# apkbuilder speed\n' + '\n'.join(add) + '\n')
+              print('تسريع Gradle:', '; '.join(add) if add else 'لا تغيير (إعدادات المشروع كافية)')
+          except Exception as e:
+              print('تخطي تسريع Gradle:', e)
+          PY
       - name: 'بناء APK (Debug)'
         working-directory: 'project/'
         run: |

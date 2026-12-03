@@ -62,6 +62,8 @@ private val DeveloperTintDark = Color(0xFFFF9F0A)
 private val DeveloperTintLight = Color(0xFFFF9500)
 private val NotifTintDark = Color(0xFFFFB340)
 private val NotifTintLight = Color(0xFFFF9500)
+private val LogTintDark = Color(0xFFFF6961)
+private val LogTintLight = Color(0xFFFF3B30)
 
 
 /**
@@ -88,6 +90,7 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
                 when (page) {
                     "about" -> AboutScreen(dark, onClose = { push.close() })
                     "developer" -> DeveloperScreen(dark, onClose = { push.close() })
+                    "log" -> LogScreen(dark, onClose = { push.close() })
                     "account" -> AccountSettingsScreen(dark, onClose = { push.close() })
                     else -> ThemeScreen(dark, onClose = { push.close() })
                 }
@@ -99,7 +102,10 @@ fun SettingsScreen(profile: ProfileState, dark: Boolean = true, onClose: () -> U
                 onTheme = { from -> push.open("theme", from) },
                 onAbout = { from -> push.open("about", from) },
                 onDeveloper = { from -> push.open("developer", from) },
-                onAccount = { from -> push.open("account", from) }
+                onAccount = { from -> push.open("account", from) },
+                // the Log row exists ONLY for the app developer (@xezn99); the real protection is firestore.rules (crashLogs)
+                isDeveloper = profile.isDeveloper,
+                onLog = { from -> push.open("log", from) }
             )
         }
     }
@@ -112,7 +118,9 @@ private fun SettingsMain(
     onTheme: (Rect?) -> Unit,
     onAbout: (Rect?) -> Unit,
     onDeveloper: (Rect?) -> Unit,
-    onAccount: (Rect?) -> Unit
+    onAccount: (Rect?) -> Unit,
+    isDeveloper: Boolean,
+    onLog: (Rect?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,6 +130,7 @@ private fun SettingsMain(
     val aboutTint = if (dark) AboutTintDark else AboutTintLight
     val accountTint = if (dark) AccountTintDark else AccountTintLight
     val developerTint = if (dark) DeveloperTintDark else DeveloperTintLight
+    val logTint = if (dark) LogTintDark else LogTintLight
     // iOS 27 style: big iOS title, colored icon squares and grey footers under the rows (see AppStyle)
     val ios = AppStyle.ios27
 
@@ -148,6 +157,7 @@ private fun SettingsMain(
     val aboutRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val accountRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val developerRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val logRow = remember { arrayOfNulls<LayoutCoordinates>(1) }
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(screenBackdrop).dotsTouch(dots)) {
@@ -303,8 +313,37 @@ private fun SettingsMain(
                 }
                 Spacer(Modifier.height(12.dp))
 
+                // ---- Log: crashes / freezes / errors of every user's phone (ONLY the developer sees this row)
+                if (isDeveloper) {
+                    Emerge(delayMs = 290, modifier = Modifier.fillMaxWidth()) {
+                        SettingsRow(
+                            bd = glassBackdrop,
+                            dark = dark,
+                            icon = R.drawable.ic_file,
+                            tint = logTint,
+                            title = stringResource(R.string.log_row_title),
+                            subtitle = if (ios) null else stringResource(R.string.log_row_hint),
+                            titleColor = fg,
+                            subtitleColor = fg.copy(alpha = 0.6f),
+                            chevron = true,
+                            modifier = Modifier.onGloballyPositioned { logRow[0] = it }
+                        ) {
+                            val c = logRow[0]
+                            onLog(if (c != null && c.isAttached) c.boundsInRoot() else null)
+                        }
+                    }
+
+                    if (ios) {
+                        Spacer(Modifier.height(8.dp))
+                        Emerge(delayMs = 315, modifier = Modifier.fillMaxWidth()) {
+                            IosFooter(stringResource(R.string.log_row_hint), dark)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                }
+
                 // ---- sign out (the notifications are now the small bell button of the top bar, see below)
-                Emerge(delayMs = 290, modifier = Modifier.fillMaxWidth()) {
+                Emerge(delayMs = if (isDeveloper) 335 else 290, modifier = Modifier.fillMaxWidth()) {
                     SettingsRow(
                         bd = glassBackdrop,
                         dark = dark,
